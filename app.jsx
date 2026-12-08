@@ -13,6 +13,13 @@ const ICONS = {
             <circle cx="12" cy="13" r="3"/>
         </svg>
     ),
+    Image: (p) => (
+        <svg xmlns="http://www.w3.org/2000/svg" width={p.size||22} height={p.size||22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={p.className}>
+            <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+            <circle cx="9" cy="9" r="2"/>
+            <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+        </svg>
+    ),
     Mic: (p) => (
         <svg xmlns="http://www.w3.org/2000/svg" width={p.size||22} height={p.size||22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={p.className}>
             <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
@@ -161,8 +168,10 @@ const STRINGS = {
         demoWidow: 'महिला / विधवा',
         demoStudent: 'छात्र',
         scanHeader: 'कागज़ की फोटो चुनें',
-        scanPrompt: 'यहाँ टैप करके फोटो लें',
+        scanPrompt: 'नीचे से कैमरा या गैलरी चुनें',
         scanCta: 'फोटो चुनें',
+        cameraBtn: 'कैमरा',
+        galleryBtn: 'गैलरी',
         scanAnalyze: 'जांच शुरू करें',
         scanning: 'जांच हो रही है...',
         scanStep1: 'फोटो पढ़ी जा रही है',
@@ -214,9 +223,11 @@ const STRINGS = {
         demoFarmer: 'Farmer',
         demoWidow: 'Widow / Woman',
         demoStudent: 'Student',
-        scanHeader: 'Take a Photo of Your Card',
-        scanPrompt: 'Tap here to take or choose photo',
+        scanHeader: 'Upload Card Photo',
+        scanPrompt: 'Choose Camera or Gallery below',
         scanCta: 'Choose Photo',
+        cameraBtn: 'Camera',
+        galleryBtn: 'Gallery',
         scanAnalyze: 'Check My Schemes',
         scanning: 'Checking your document...',
         scanStep1: 'Reading photo on your phone',
@@ -455,7 +466,8 @@ function ScanScreen({ lang, onDone }) {
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
     const [fileError, setFileError] = useState('');
-    const inputRef = useRef(null);
+    const cameraInputRef = useRef(null);
+    const galleryInputRef = useRef(null);
     const cancelledRef = useRef(false);
 
     useEffect(() => () => {
@@ -469,7 +481,8 @@ function ScanScreen({ lang, onDone }) {
         };
     }, []);
 
-    const selectDocument = () => inputRef.current?.click();
+    const selectCamera = () => cameraInputRef.current?.click();
+    const selectGallery = () => galleryInputRef.current?.click();
 
     const handleFile = (event) => {
         const file = event.target.files?.[0];
@@ -522,15 +535,16 @@ function ScanScreen({ lang, onDone }) {
 
                 {step === 0 ? (
                     <>
-                        <input ref={inputRef} onChange={handleFile} accept="image/*" type="file" className="sr-only" />
-                        <button type="button" onClick={selectDocument}
-                            className="w-full h-64 rounded-2xl border-2 border-dashed border-[#1A1A1A] hover:border-[#0041CA] bg-[#FFFFEB] flex flex-col items-center justify-center relative overflow-hidden transition-colors mb-5">
+                        <input ref={cameraInputRef} onChange={handleFile} accept="image/*" capture="environment" type="file" className="sr-only" />
+                        <input ref={galleryInputRef} onChange={handleFile} accept="image/*" type="file" className="sr-only" />
+                        <button type="button" onClick={selectGallery}
+                            className="w-full h-56 rounded-2xl border-2 border-dashed border-[#1A1A1A] hover:border-[#0041CA] bg-[#FFFFEB] flex flex-col items-center justify-center relative overflow-hidden transition-colors mb-5">
                             {previewUrl ? (
                                 <img src={previewUrl} alt="Document preview" className="w-full h-full object-contain p-3" />
                             ) : (
                                 <div className="flex flex-col items-center text-center px-6">
                                     <div className="w-14 h-14 rounded-2xl bg-[#F0D7FF] border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] text-[#1A1A1A] flex items-center justify-center mb-3">
-                                        <ICONS.Camera size={28} />
+                                        <ICONS.Image size={28} />
                                     </div>
                                     <span className="text-sm font-bold text-[#1A1A1A]">{t.scanPrompt}</span>
                                 </div>
@@ -539,11 +553,40 @@ function ScanScreen({ lang, onDone }) {
 
                         {fileError && <p className="text-xs text-red-600 text-center font-bold mb-3">{fileError}</p>}
 
-                        <button onClick={previewUrl ? startScan : selectDocument}
-                            className="btn-retro btn-blue w-full py-3.5 text-sm sm:text-base">
-                            <span>{previewUrl ? t.scanAnalyze : t.scanCta}</span>
-                            <ICONS.ArrowRight size={18} />
-                        </button>
+                        {previewUrl ? (
+                            <div className="space-y-3">
+                                <button type="button" onClick={startScan}
+                                    className="btn-retro btn-blue w-full py-3.5 text-sm sm:text-base">
+                                    <span>{t.scanAnalyze}</span>
+                                    <ICONS.ArrowRight size={18} />
+                                </button>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <button type="button" onClick={selectCamera}
+                                        className="btn-retro btn-white py-2.5 text-xs">
+                                        <ICONS.Camera size={15} />
+                                        <span>{t.cameraBtn}</span>
+                                    </button>
+                                    <button type="button" onClick={selectGallery}
+                                        className="btn-retro btn-white py-2.5 text-xs">
+                                        <ICONS.Image size={15} />
+                                        <span>{t.galleryBtn}</span>
+                                    </button>
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-2 gap-3">
+                                <button type="button" onClick={selectCamera}
+                                    className="btn-retro btn-blue py-3.5 text-sm">
+                                    <ICONS.Camera size={18} />
+                                    <span>{t.cameraBtn}</span>
+                                </button>
+                                <button type="button" onClick={selectGallery}
+                                    className="btn-retro btn-lav py-3.5 text-sm">
+                                    <ICONS.Image size={18} />
+                                    <span>{t.galleryBtn}</span>
+                                </button>
+                            </div>
+                        )}
                     </>
                 ) : (
                     <div className="space-y-5">

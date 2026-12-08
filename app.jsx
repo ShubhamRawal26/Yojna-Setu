@@ -2,6 +2,17 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { runRealOCR, parseDocumentText, matchSchemesFromProfile } from './src/ocr.js';
 import { SCHEMES_DB } from './src/data/schemes.js';
+import {
+    isTTSSupported,
+    isSTTSupported,
+    speakText,
+    stopSpeaking,
+    startListening,
+    cleanSpokenName,
+    cleanSpokenAddress,
+    parseSpokenStep2,
+    parseSpokenDocs,
+} from './src/voice.js';
 
 // ═══════════════════════════════════════════════════════════════
 // CLEAN VECTOR ICON SYSTEM (Zero Emojis)
@@ -340,6 +351,70 @@ function useCountUp(target, duration = 1200) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// CLIENT-SIDE TTS SPEAKER BUTTON (HINDI + ENGLISH)
+// ═══════════════════════════════════════════════════════════════
+function SpeakButton({ text, lang, compact = false }) {
+    const [speaking, setSpeaking] = useState(false);
+
+    useEffect(() => () => {
+        stopSpeaking();
+    }, []);
+
+    if (!isTTSSupported() || !text) return null;
+
+    const handleToggle = (e) => {
+        e.stopPropagation();
+        if (speaking) {
+            stopSpeaking();
+            setSpeaking(false);
+            return;
+        }
+        speakText(text, lang, {
+            onStart: () => setSpeaking(true),
+            onEnd: () => setSpeaking(false),
+            onError: () => setSpeaking(false),
+        });
+    };
+
+    if (compact) {
+        return (
+            <button
+                type="button"
+                onClick={handleToggle}
+                aria-label={lang === 'hi' ? 'सुनें' : 'Listen'}
+                title={lang === 'hi' ? 'सुनें' : 'Listen'}
+                className={`w-8 h-8 rounded-full border border-[#1A1A1A] flex items-center justify-center shrink-0 transition-colors ${
+                    speaking
+                        ? 'bg-[#FFA946] text-[#1A1A1A] shadow-[1.5px_1.5px_0_#1A1A1A]'
+                        : 'bg-[#FFFFEB] hover:bg-[#F0D7FF] text-[#0041CA]'
+                }`}
+            >
+                <ICONS.Volume2 size={15} />
+            </button>
+        );
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={handleToggle}
+            className={`inline-flex items-center gap-1.5 text-xs font-bold border border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] px-3 py-1.5 rounded-full transition-colors shrink-0 ${
+                speaking
+                    ? 'bg-[#FFA946] text-[#1A1A1A]'
+                    : 'bg-[#F0D7FF] hover:bg-[#e5bffc] text-[#1A1A1A]'
+            }`}
+        >
+            <ICONS.Volume2 size={14} />
+            <span>
+                {speaking
+                    ? (lang === 'hi' ? 'रोकें' : 'Stop')
+                    : (lang === 'hi' ? 'सुनें' : 'Listen')}
+            </span>
+        </button>
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════
 // RETRO-EDITORIAL HEADER WITH STEP PROGRESS
 // ═══════════════════════════════════════════════════════════════
 function Header({ lang, setLang, stepNumber, onBack, onHome }) {
@@ -670,6 +745,90 @@ function ManualEntryScreen({ lang, onDone }) {
     const [selectedDocs, setSelectedDocs] = useState([]);
     const [error, setError] = useState('');
 
+    // Voice input (STT) state
+    const sttSupported = isSTTSupported();
+    const [voiceLang, setVoiceLang] = useState(lang);
+    const [listeningTarget, setListeningTarget] = useState(''); // '' | 'name' | 'address' | 'step2' | 'step3'
+    const [interimTranscript, setInterimTranscript] = useState('');
+    const stopRecRef = useRef(null);
+
+    useEffect(() => {
+        setVoiceLang(lang);
+    }, [lang]);
+
+    useEffect(() => () => {
+        stopRecRef.current?.();
+        stopSpeaking();
+    }, []);
+
+    const stopVoiceCapture = () => {
+        stopRecRef.current?.();
+        stopRecRef.current = null;
+        setListeningTarget('');
+        setInterimTranscript('');
+    };
+
+    const startVoiceFor = (target) => {
+        if (listeningTarget === target) {
+            stopVoiceCapture();
+            return;
+        }
+        stopRecRef.current?.();
+        setError('');
+        setInterimTranscript('');
+        setListeningTarget(target);
+
+        stopRecRef.current = startListening({
+            lang: voiceLang,
+            onInterim: (txt) => setInterimTranscript(txt),
+            onResult: (spoken) => {
+                setInterimTranscript('');
+                if (target === 'name') {
+                    const cleaned = cleanSpokenName(spoken);
+                    if (cleaned) setName(cleaned);
+                } else if (target === 'address') {
+                    const cleaned = cleanSpokenAddress(spoken);
+                    if (cleaned) setAddress(cleaned);
+                } else if (target === 'step2') {
+                    const parsed = parseSpokenStep2(spoken);
+                    if (parsed.ageGroup) setAgeGroup(parsed.ageGroup);
+                    if (parsed.profession) setProfession(parsed.profession);
+                    if (!parsed.ageGroup && !parsed.profession) {
+                        setError(lang === 'hi'
+                            ? `"${spoken}" समझ नहीं आया — कृपया उम्र और काम साफ बोलें या चुनें।`
+                            : `Could not match "${spoken}" — please speak age & profession or tap options.`);
+                    }
+                } else if (target === 'step3') {
+                    const docIds = parseSpokenDocs(spoken);
+                    if (docIds.length > 0) {
+                        setSelectedDocs(prev => Array.from(new Set([...prev, ...docIds])));
+                    } else {
+                        setError(lang === 'hi'
+                            ? `"${spoken}" में दस्तावेज़ नहीं मिले — कृपया कार्ड का नाम बोलें या चुनें।`
+                            : `No document matched "${spoken}" — please speak card names or tap below.`);
+                    }
+                }
+            },
+            onError: (msg) => setError(msg),
+            onEnd: () => {
+                stopRecRef.current = null;
+                setListeningTarget('');
+                setInterimTranscript('');
+            },
+        });
+    };
+
+    const stepPromptAudio = useMemo(() => {
+        if (lang === 'hi') {
+            if (subStep === 1) return 'कदम एक। कृपया अपना पूरा नाम और पता लिखें या माइक दबाकर बोलें।';
+            if (subStep === 2) return 'कदम दो। कृपया अपनी उम्र और काम चुनें या बोलकर बताएं।';
+            return 'कदम तीन। आपके पास कौन-कौन से कागज़ हैं, उन्हें चुनें या बोलकर बताएं।';
+        }
+        if (subStep === 1) return 'Step 1. Please enter or speak your full name and address.';
+        if (subStep === 2) return 'Step 2. Please choose or speak your age group and profession.';
+        return 'Step 3. Select or speak the documents you have.';
+    }, [lang, subStep]);
+
     const toggleDoc = (id) => {
         setError('');
         setSelectedDocs(prev =>
@@ -678,6 +837,8 @@ function ManualEntryScreen({ lang, onDone }) {
     };
 
     const handleNext = () => {
+        stopVoiceCapture();
+        stopSpeaking();
         if (subStep === 1) {
             if (!name.trim() || !address.trim()) {
                 setError(lang === 'hi' ? 'कृपया अपना नाम और पता दोनों भरें।' : 'Please enter both your name and address.');
@@ -720,15 +881,18 @@ function ManualEntryScreen({ lang, onDone }) {
     return (
         <div className="step-enter min-h-[calc(100vh-64px)] px-4 py-8 max-w-md mx-auto flex flex-col items-center justify-center">
             <div className="w-full bg-white rounded-3xl border-2 border-[#1A1A1A] shadow-[6px_6px_0_#1A1A1A] p-6 sm:p-8">
-                {/* Sub-step Indicator */}
-                <div className="flex items-center justify-between mb-5">
-                    <span className="font-mono text-xs font-bold bg-[#F0D7FF] border border-[#1A1A1A] px-3 py-1 rounded-full text-[#1A1A1A]">
-                        {lang === 'hi' ? `कदम ${subStep} / 3` : `Step ${subStep} of 3`}
-                    </span>
+                {/* Sub-step Indicator + Listen TTS + Voice Language Toggle */}
+                <div className="flex items-center justify-between gap-2 mb-5">
+                    <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-bold bg-[#F0D7FF] border border-[#1A1A1A] px-3 py-1 rounded-full text-[#1A1A1A]">
+                            {lang === 'hi' ? `कदम ${subStep} / 3` : `Step ${subStep} of 3`}
+                        </span>
+                        <SpeakButton text={stepPromptAudio} lang={lang} />
+                    </div>
                     {subStep > 1 && (
                         <button
                             type="button"
-                            onClick={() => { setError(''); setSubStep(s => s - 1); }}
+                            onClick={() => { stopVoiceCapture(); stopSpeaking(); setError(''); setSubStep(s => s - 1); }}
                             className="inline-flex items-center gap-1 text-xs font-bold text-[#0041CA] hover:underline"
                         >
                             <ICONS.ArrowLeft size={14} />
@@ -736,6 +900,38 @@ function ManualEntryScreen({ lang, onDone }) {
                         </button>
                     )}
                 </div>
+
+                {/* Compact Voice Language Switcher (when browser STT is supported) */}
+                {sttSupported && (
+                    <div className="flex items-center justify-between bg-[#FFFFEB] border border-[#1A1A1A] rounded-xl px-3 py-1.5 mb-4 text-[11px] font-bold">
+                        <span className="text-[#4A4A43]">
+                            {lang === 'hi' ? 'बोलकर लिखने की भाषा:' : 'Voice Language:'}
+                        </span>
+                        <div className="flex items-center gap-1">
+                            {[
+                                { code: 'hi', label: 'हिंदी' },
+                                { code: 'en', label: 'EN' },
+                            ].map(v => (
+                                <button
+                                    key={v.code}
+                                    type="button"
+                                    onClick={() => setVoiceLang(v.code)}
+                                    className={`px-2 py-0.5 rounded-full border border-[#1A1A1A] transition-colors ${
+                                        voiceLang === v.code ? 'bg-[#0041CA] text-white' : 'bg-white text-[#1A1A1A]'
+                                    }`}
+                                >
+                                    {v.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
+
+                {interimTranscript && (
+                    <div className="mb-3 px-3 py-2 rounded-xl bg-[#F0D7FF] border border-[#1A1A1A] text-xs font-bold text-[#1A1A1A]">
+                        {lang === 'hi' ? 'सुन रहे हैं: ' : 'Listening: '}“{interimTranscript}”
+                    </div>
+                )}
 
                 {/* STEP 1: Name & Address */}
                 {subStep === 1 && (
@@ -747,25 +943,57 @@ function ManualEntryScreen({ lang, onDone }) {
                             <label className="block font-mono text-[11px] font-bold text-[#4A4A43] uppercase mb-1.5">
                                 {t.name}
                             </label>
-                            <input
-                                type="text"
-                                value={name}
-                                onChange={(e) => { setError(''); setName(e.target.value); }}
-                                placeholder={lang === 'hi' ? 'जैसे: रामलाल मीणा' : 'e.g. Ramlal Meena'}
-                                className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-[#FFFFEB] border-2 border-[#1A1A1A] focus:border-[#0041CA] rounded-xl px-3.5 py-2.5 outline-none"
-                            />
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="text"
+                                    value={name}
+                                    onChange={(e) => { setError(''); setName(e.target.value); }}
+                                    placeholder={lang === 'hi' ? 'जैसे: रामलाल मीणा' : 'e.g. Ramlal Meena'}
+                                    className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-[#FFFFEB] border-2 border-[#1A1A1A] focus:border-[#0041CA] rounded-xl px-3.5 py-2.5 outline-none"
+                                />
+                                {sttSupported && (
+                                    <button
+                                        type="button"
+                                        onClick={() => startVoiceFor('name')}
+                                        title={lang === 'hi' ? 'बोलकर नाम लिखें' : 'Speak Name'}
+                                        className={`w-11 h-11 rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] flex items-center justify-center shrink-0 transition-colors ${
+                                            listeningTarget === 'name'
+                                                ? 'bg-red-500 text-white animate-pulse'
+                                                : 'bg-[#FFA946] hover:bg-[#f89d34] text-[#1A1A1A]'
+                                        }`}
+                                    >
+                                        <ICONS.Mic size={19} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
                         <div>
                             <label className="block font-mono text-[11px] font-bold text-[#4A4A43] uppercase mb-1.5">
                                 {t.location}
                             </label>
-                            <input
-                                type="text"
-                                value={address}
-                                onChange={(e) => { setError(''); setAddress(e.target.value); }}
-                                placeholder={lang === 'hi' ? 'जैसे: सिरोही, राजस्थान' : 'e.g. Sirohi, Rajasthan'}
-                                className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-[#FFFFEB] border-2 border-[#1A1A1A] focus:border-[#0041CA] rounded-xl px-3.5 py-2.5 outline-none"
-                            />
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="text"
+                                    value={address}
+                                    onChange={(e) => { setError(''); setAddress(e.target.value); }}
+                                    placeholder={lang === 'hi' ? 'जैसे: सिरोही, राजस्थान' : 'e.g. Sirohi, Rajasthan'}
+                                    className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-[#FFFFEB] border-2 border-[#1A1A1A] focus:border-[#0041CA] rounded-xl px-3.5 py-2.5 outline-none"
+                                />
+                                {sttSupported && (
+                                    <button
+                                        type="button"
+                                        onClick={() => startVoiceFor('address')}
+                                        title={lang === 'hi' ? 'बोलकर पता लिखें' : 'Speak Address'}
+                                        className={`w-11 h-11 rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] flex items-center justify-center shrink-0 transition-colors ${
+                                            listeningTarget === 'address'
+                                                ? 'bg-red-500 text-white animate-pulse'
+                                                : 'bg-[#FFA946] hover:bg-[#f89d34] text-[#1A1A1A]'
+                                        }`}
+                                    >
+                                        <ICONS.Mic size={19} />
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     </div>
                 )}
@@ -773,6 +1001,24 @@ function ManualEntryScreen({ lang, onDone }) {
                 {/* STEP 2: Age Group & Profession */}
                 {subStep === 2 && (
                     <div className="space-y-5">
+                        {sttSupported && (
+                            <button
+                                type="button"
+                                onClick={() => startVoiceFor('step2')}
+                                className={`w-full py-2.5 px-4 rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] text-xs font-extrabold flex items-center justify-center gap-2 transition-colors ${
+                                    listeningTarget === 'step2'
+                                        ? 'bg-red-500 text-white animate-pulse'
+                                        : 'bg-[#FFA946] hover:bg-[#f89d34] text-[#1A1A1A]'
+                                }`}
+                            >
+                                <ICONS.Mic size={16} />
+                                <span>
+                                    {listeningTarget === 'step2'
+                                        ? (lang === 'hi' ? 'सुन रहे हैं... बोलें (जैसे: 25 साल किसान)' : 'Listening... (e.g. 25 years farmer)')
+                                        : (lang === 'hi' ? 'बोलकर उम्र व काम चुनें' : 'Speak Your Age & Work')}
+                                </span>
+                            </button>
+                        )}
                         <div>
                             <h2 className="text-lg font-extrabold text-[#1A1A1A] mb-2.5">
                                 {lang === 'hi' ? '1. अपनी उम्र चुनें' : '1. Choose Age Group'}
@@ -826,9 +1072,27 @@ function ManualEntryScreen({ lang, onDone }) {
                         <h2 className="text-xl font-extrabold text-[#1A1A1A] mb-1">
                             {lang === 'hi' ? 'आपके पास कौन से कागज़ हैं?' : 'Which documents do you have?'}
                         </h2>
-                        <p className="text-xs text-[#4A4A43] mb-4">
-                            {lang === 'hi' ? 'जो कागज़ हैं उन्हें चुनें (एक या अधिक)' : 'Select all that apply'}
+                        <p className="text-xs text-[#4A4A43] mb-3">
+                            {lang === 'hi' ? 'जो कागज़ हैं उन्हें चुनें या बोलकर बताएं' : 'Select or speak the cards you have'}
                         </p>
+                        {sttSupported && (
+                            <button
+                                type="button"
+                                onClick={() => startVoiceFor('step3')}
+                                className={`w-full py-2.5 px-4 rounded-xl border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] text-xs font-extrabold flex items-center justify-center gap-2 mb-3.5 transition-colors ${
+                                    listeningTarget === 'step3'
+                                        ? 'bg-red-500 text-white animate-pulse'
+                                        : 'bg-[#FFA946] hover:bg-[#f89d34] text-[#1A1A1A]'
+                                }`}
+                            >
+                                <ICONS.Mic size={16} />
+                                <span>
+                                    {listeningTarget === 'step3'
+                                        ? (lang === 'hi' ? 'सुन रहे हैं... (जैसे: आधार और राशन कार्ड)' : 'Listening... (e.g. Aadhaar and Ration card)')
+                                        : (lang === 'hi' ? 'कागज़ों के नाम बोलें' : 'Speak Your Documents')}
+                                </span>
+                            </button>
+                        )}
                         <div className="grid grid-cols-2 gap-2.5">
                             {DOCUMENT_OPTIONS.map((doc) => {
                                 const active = selectedDocs.includes(doc.id);
@@ -882,6 +1146,19 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
     const [editing, setEditing] = useState(false);
     const [showRawText, setShowRawText] = useState(false);
     const [errorMsg, setErrorMsg] = useState('');
+    const sttSupported = isSTTSupported();
+    const [voiceLang, setVoiceLang] = useState(lang);
+    const [listeningField, setListeningField] = useState('');
+    const stopRecRef = useRef(null);
+
+    useEffect(() => {
+        setVoiceLang(lang);
+    }, [lang]);
+
+    useEffect(() => () => {
+        stopRecRef.current?.();
+        stopSpeaking();
+    }, []);
 
     const baseProfile = ocrResult ? ocrResult.profile : {
         name: p.name[lang],
@@ -933,6 +1210,8 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
     };
 
     const handleContinue = () => {
+        stopRecRef.current?.();
+        stopSpeaking();
         const trimmed = getTrimmedDraft();
         if (!trimmed.name || !trimmed.age || !trimmed.location || !trimmed.category || !trimmed.work) {
             setErrorMsg(lang === 'hi' ? 'आगे बढ़ने से पहले कृपया सभी खाली जानकारी भरें।' : 'Please fill in all missing details before continuing.');
@@ -943,6 +1222,49 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
         setEditing(false);
         onUnlock();
     };
+
+    const startFieldMic = (key) => {
+        if (listeningField === key) {
+            stopRecRef.current?.();
+            stopRecRef.current = null;
+            setListeningField('');
+            return;
+        }
+        stopRecRef.current?.();
+        setErrorMsg('');
+        setListeningField(key);
+        stopRecRef.current = startListening({
+            lang: voiceLang,
+            onResult: (spoken) => {
+                let value = spoken;
+                if (key === 'name') value = cleanSpokenName(spoken);
+                else if (key === 'location') value = cleanSpokenAddress(spoken);
+                else if (key === 'age') {
+                    const num = spoken.match(/\b(\d{1,3})\b/);
+                    value = num ? num[1] : spoken.replace(/[^\d]/g, '');
+                }
+                if (value) {
+                    setDraft(prev => ({ ...prev, [key]: value }));
+                }
+            },
+            onError: (msg) => setErrorMsg(msg),
+            onEnd: () => {
+                stopRecRef.current = null;
+                setListeningField('');
+            },
+        });
+    };
+
+    const profileSummaryAudio = useMemo(() => {
+        if (hasMissingFields) {
+            return lang === 'hi'
+                ? 'कृपया पीले डिब्बे में दी गई खाली जानकारी लिखें या माइक दबाकर बोलें।'
+                : 'Please fill in or speak the highlighted missing details.';
+        }
+        return lang === 'hi'
+            ? `आपकी जानकारी। नाम: ${draft.name}। उम्र: ${draft.age} साल। पता: ${draft.location}। वर्ग: ${draft.category}। काम: ${draft.work}। सब सही हो तो मेरी योजनाएं देखें दबाएं।`
+            : `Your details. Name: ${draft.name}. Age: ${draft.age}. Address: ${draft.location}. Category: ${draft.category}. Work: ${draft.work}. Tap See My Schemes to continue.`;
+    }, [hasMissingFields, lang, draft.name, draft.age, draft.location, draft.category, draft.work]);
 
     const quickChoices = {
         category: lang === 'hi'
@@ -978,7 +1300,7 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
                     <div className="flex-1 bg-[#34D399]" />
                 </div>
 
-                <div className="flex items-start justify-between gap-2 mb-6 mt-1">
+                <div className="flex items-start justify-between gap-2 mb-4 mt-1">
                     <div>
                         <h2 className="text-xl font-extrabold text-[#1A1A1A]">{t.profileHeader}</h2>
                         <p className="text-xs text-[#4A4A43] mt-0.5">
@@ -987,12 +1309,33 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
                                 : t.profileSub}
                         </p>
                     </div>
-                    <button type="button" onClick={handleToggleEdit}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#1A1A1A] bg-[#F6F6E0] hover:bg-[#FFA946] border border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] px-3 py-1.5 rounded-full transition-colors shrink-0">
-                        <ICONS.Edit3 size={13} />
-                        <span>{editing ? t.save : t.edit}</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <SpeakButton compact text={profileSummaryAudio} lang={lang} />
+                        <button type="button" onClick={handleToggleEdit}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#1A1A1A] bg-[#F6F6E0] hover:bg-[#FFA946] border border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] px-3 py-1.5 rounded-full transition-colors shrink-0">
+                            <ICONS.Edit3 size={13} />
+                            <span>{editing ? t.save : t.edit}</span>
+                        </button>
+                    </div>
                 </div>
+
+                {sttSupported && (editing || hasMissingFields) && (
+                    <div className="flex items-center justify-between bg-[#FFFFEB] border border-[#1A1A1A] rounded-xl px-3 py-1.5 mb-4 text-[11px] font-bold">
+                        <span className="text-[#4A4A43]">
+                            {lang === 'hi' ? 'बोलकर लिखने की भाषा:' : 'Voice Language:'}
+                        </span>
+                        <div className="flex items-center gap-1">
+                            {[{ code: 'hi', label: 'हिंदी' }, { code: 'en', label: 'EN' }].map(v => (
+                                <button key={v.code} type="button" onClick={() => setVoiceLang(v.code)}
+                                    className={`px-2 py-0.5 rounded-full border border-[#1A1A1A] transition-colors ${
+                                        voiceLang === v.code ? 'bg-[#0041CA] text-white' : 'bg-white text-[#1A1A1A]'
+                                    }`}>
+                                    {v.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 <div className="space-y-3 mb-5">
                     {rows.map((r) => {
@@ -1021,19 +1364,35 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
                                             )}
                                         </div>
                                         {showInput ? (
-                                            <input
-                                                type={r.key === 'age' ? 'number' : 'text'}
-                                                inputMode={r.key === 'age' ? 'numeric' : undefined}
-                                                min={r.key === 'age' ? 1 : undefined}
-                                                max={r.key === 'age' ? 115 : undefined}
-                                                value={draft[r.key]}
-                                                placeholder={placeholders[r.key]}
-                                                onChange={(e) => {
-                                                    setErrorMsg('');
-                                                    setDraft(prev => ({ ...prev, [r.key]: e.target.value }));
-                                                }}
-                                                className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-white border-2 border-[#0041CA] rounded-lg px-2.5 py-1.5 mt-1 outline-none"
-                                            />
+                                            <div className="flex items-center gap-1.5 mt-1">
+                                                <input
+                                                    type={r.key === 'age' ? 'number' : 'text'}
+                                                    inputMode={r.key === 'age' ? 'numeric' : undefined}
+                                                    min={r.key === 'age' ? 1 : undefined}
+                                                    max={r.key === 'age' ? 115 : undefined}
+                                                    value={draft[r.key]}
+                                                    placeholder={placeholders[r.key]}
+                                                    onChange={(e) => {
+                                                        setErrorMsg('');
+                                                        setDraft(prev => ({ ...prev, [r.key]: e.target.value }));
+                                                    }}
+                                                    className="w-full text-sm font-bold text-[#1A1A1A] placeholder:text-[#8C8C80] placeholder:font-normal bg-white border-2 border-[#0041CA] rounded-lg px-2.5 py-1.5 outline-none"
+                                                />
+                                                {sttSupported && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => startFieldMic(r.key)}
+                                                        title={lang === 'hi' ? 'बोलकर लिखें' : 'Speak'}
+                                                        className={`w-9 h-9 rounded-lg border-2 border-[#1A1A1A] flex items-center justify-center shrink-0 transition-colors ${
+                                                            listeningField === r.key
+                                                                ? 'bg-red-500 text-white animate-pulse'
+                                                                : 'bg-[#FFA946] hover:bg-[#f89d34] text-[#1A1A1A]'
+                                                        }`}
+                                                    >
+                                                        <ICONS.Mic size={16} />
+                                                    </button>
+                                                )}
+                                            </div>
                                         ) : (
                                             <div className="text-sm font-bold text-[#1A1A1A] break-words mt-0.5">{r.value}</div>
                                         )}
@@ -1226,11 +1585,11 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
                     return (
                         <div key={scheme.id} className="pr-card justify-between">
                             <div>
-                                <div className="flex items-start gap-3 mb-3">
+                                <div className="flex items-start justify-between gap-3 mb-3">
                                     <div className="w-10 h-10 rounded-xl bg-[#F0D7FF] border border-[#1A1A1A] shadow-[1.5px_1.5px_0_#1A1A1A] text-[#1A1A1A] flex items-center justify-center shrink-0">
                                         <SchemeIcon size={20} />
                                     </div>
-                                    <div className="min-w-0">
+                                    <div className="min-w-0 flex-1">
                                         <h3 className="font-extrabold text-[#1A1A1A] text-base leading-snug">
                                             {lang === 'hi' ? scheme.nameHi : scheme.nameEn}
                                         </h3>
@@ -1238,6 +1597,11 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
                                             {scheme.benefitDisplay[lang]}
                                         </div>
                                     </div>
+                                    <SpeakButton
+                                        compact
+                                        lang={lang}
+                                        text={`${lang === 'hi' ? scheme.nameHi : scheme.nameEn}. ${scheme.benefitDisplay[lang]}. ${scheme.reason[lang]}`}
+                                    />
                                 </div>
 
                                 <p className="text-xs text-[#4A4A43] leading-relaxed mb-4 font-body">
@@ -1286,8 +1650,18 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
                         <h3 className="font-extrabold text-lg text-[#1A1A1A] pr-8 mb-1">
                             {lang === 'hi' ? modalScheme.nameHi : modalScheme.nameEn}
                         </h3>
-                        <div className="font-serif italic text-xl text-[#0041CA] mb-5">
-                            {modalScheme.benefitDisplay[lang]}
+                        <div className="flex items-center justify-between gap-2 mb-5">
+                            <div className="font-serif italic text-xl text-[#0041CA]">
+                                {modalScheme.benefitDisplay[lang]}
+                            </div>
+                            <SpeakButton
+                                lang={lang}
+                                text={
+                                    lang === 'hi'
+                                        ? `${modalScheme.nameHi}। लाभ: ${modalScheme.benefitDisplay.hi}। ${modalScheme.reason.hi}। जरूरी कागज़: ${modalScheme.docs.hi.join(', ')}`
+                                        : `${modalScheme.nameEn}. Benefit: ${modalScheme.benefitDisplay.en}. ${modalScheme.reason.en}. Documents needed: ${modalScheme.docs.en.join(', ')}`
+                                }
+                            />
                         </div>
 
                         <div className="bg-white border-2 border-[#1A1A1A] shadow-[3px_3px_0_#1A1A1A] rounded-2xl p-4 mb-5">

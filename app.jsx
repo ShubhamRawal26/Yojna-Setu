@@ -522,7 +522,7 @@ function ScanScreen({ lang, onDone }) {
 
                 {step === 0 ? (
                     <>
-                        <input ref={inputRef} onChange={handleFile} accept="image/*" capture="environment" type="file" className="sr-only" />
+                        <input ref={inputRef} onChange={handleFile} accept="image/*" type="file" className="sr-only" />
                         <button type="button" onClick={selectDocument}
                             className="w-full h-64 rounded-2xl border-2 border-dashed border-[#1A1A1A] hover:border-[#0041CA] bg-[#FFFFEB] flex flex-col items-center justify-center relative overflow-hidden transition-colors mb-5">
                             {previewUrl ? (

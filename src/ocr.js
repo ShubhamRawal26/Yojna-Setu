@@ -3,6 +3,28 @@ import { SCHEMES_LIST } from './data/schemes.js';
 
 const HEADER_NOISE = /^(government of india|unique identification|authority of india|uidai|भारत सरकार|मेरा आधार|आधार|aadhaar|jan aadhaar|ration card|marksheet|board of secondary|income certificate|date of birth|dob|year of birth|yob|male|female|address|पता|पुरुष|महिला|help@uidai|www\.uidai)$/i;
 
+function getLocalTesseractOptions() {
+    const envBase = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || './';
+    let cleanBase = envBase;
+    if (typeof window !== 'undefined') {
+        if (envBase === './') {
+            const hasTrailingSlashOrFile = window.location.pathname.endsWith('/') || /\.[a-z0-9]+$/i.test(window.location.pathname);
+            cleanBase = hasTrailingSlashOrFile
+                ? new URL('.', window.location.href).href
+                : `${window.location.origin}${window.location.pathname}/`;
+        } else {
+            cleanBase = new URL(envBase.endsWith('/') ? envBase : `${envBase}/`, window.location.origin).href;
+        }
+    }
+    const baseNoSlash = cleanBase.replace(/\/$/, '');
+    return {
+        workerPath: `${baseNoSlash}/tesseract/worker.min.js`,
+        corePath: `${baseNoSlash}/tesseract`,
+        langPath: `${baseNoSlash}/tesseract/lang-data`,
+        workerBlobURL: false,
+    };
+}
+
 /**
  * Preprocesses a photo on an offscreen canvas (smart upscale/downscale + grayscale + auto-contrast stretch)
  * so Tesseract can accurately read smartphone photos of physical ID cards across all browsers.
@@ -10,8 +32,8 @@ const HEADER_NOISE = /^(government of india|unique identification|authority of i
 async function preprocessImage(file) {
     try {
         const bitmap = await createImageBitmap(file);
-        const minDim = 1200;
-        const maxDim = 2000;
+        const minDim = 1000;
+        const maxDim = 1800;
         let { width, height } = bitmap;
         const longest = Math.max(width, height);
         if (longest < minDim) {
@@ -85,38 +107,67 @@ async function preprocessImage(file) {
     }
 }
 
-function recognizeWithTimeout(input, langs, logger, timeoutMs = 60000) {
-    return Promise.race([
-        Tesseract.recognize(input, langs, { logger }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('OCR_TIMEOUT')), timeoutMs)),
-    ]);
+async function recognizeWithLocalWorker(input, langs, logger, timeoutMs = 45000) {
+    const localOpts = getLocalTesseractOptions();
+    let worker = null;
+    let timerId = null;
+
+    const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => reject(new Error('OCR_TIMEOUT')), timeoutMs);
+    });
+
+    try {
+        const work = (async () => {
+            worker = await Tesseract.createWorker(langs, 1, {
+                ...localOpts,
+                logger,
+            });
+            return await worker.recognize(input);
+        })();
+        return await Promise.race([work, timeoutPromise]);
+    } finally {
+        if (timerId) clearTimeout(timerId);
+        if (worker) {
+            await worker.terminate().catch(() => {});
+        }
+    }
 }
 
 /**
- * Runs real-time client-side OCR on an uploaded image File using Tesseract.js.
+ * Runs real-time client-side OCR on an uploaded image File using self-hosted Tesseract.js assets.
  * Preprocesses image for contrast/size, attempts English+Hindi, and falls back to English.
  */
 export async function runRealOCR(file, onProgress) {
+    let highestPct = 5;
     const logger = (m) => {
         if (!onProgress) return;
         const status = (m.status || '').toLowerCase();
         const pct = typeof m.progress === 'number' ? m.progress : 0;
-        if (status.includes('loading')) {
-            onProgress({ stage: 1, progress: Math.max(8, Math.round(pct * 40)) });
+        let nextPct = highestPct;
+        let stage = 1;
+
+        if (status.includes('core') || status.includes('language')) {
+            stage = 1;
+            nextPct = 10 + Math.round(pct * 35);
         } else if (status.includes('initializing')) {
-            onProgress({ stage: 2, progress: 40 + Math.round(pct * 20) });
+            stage = 2;
+            nextPct = 45 + Math.round(pct * 15);
         } else if (status.includes('recognizing')) {
-            onProgress({ stage: 3, progress: 60 + Math.round(pct * 39) });
+            stage = 3;
+            nextPct = 60 + Math.round(pct * 39);
         }
+
+        highestPct = Math.max(highestPct, nextPct);
+        onProgress({ stage, progress: Math.min(99, highestPct) });
     };
 
     const processedInput = await preprocessImage(file);
 
     try {
-        const result = await recognizeWithTimeout(processedInput, 'eng+hin', logger, 60000);
+        const result = await recognizeWithLocalWorker(processedInput, 'eng+hin', logger, 45000);
         return result?.data?.text || '';
     } catch {
-        const fallback = await recognizeWithTimeout(processedInput, 'eng', logger, 40000);
+        const fallback = await recognizeWithLocalWorker(processedInput, 'eng', logger, 35000);
         return fallback?.data?.text || '';
     }
 }

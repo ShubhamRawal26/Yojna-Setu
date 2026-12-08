@@ -25,15 +25,69 @@ function getLocalTesseractOptions() {
     };
 }
 
+async function decodeScaledBitmap(file, maxDim = 1280) {
+    try {
+        // Native browser resizeWidth avoids decoding 12MP-50MP raw bitmaps into mobile RAM
+        const pre = await createImageBitmap(file, { resizeWidth: maxDim, resizeQuality: 'high' });
+        if (pre.height <= maxDim) return pre;
+        const scale = maxDim / pre.height;
+        const w = Math.max(1, Math.round(pre.width * scale));
+        const h = maxDim;
+        pre.close?.();
+        return await createImageBitmap(file, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
+    } catch {
+        return await createImageBitmap(file);
+    }
+}
+
 /**
- * Preprocesses a photo on an offscreen canvas (smart upscale/downscale + grayscale + auto-contrast stretch)
- * so Tesseract can accurately read smartphone photos of physical ID cards across all browsers.
+ * Downscales any large smartphone gallery image immediately into a lightweight <=1280px JPEG File
+ * so previewing and OCR never trigger mobile Chrome low-memory crashes.
+ */
+export async function downscaleImageFile(file, maxDim = 1280) {
+    try {
+        if (!file || file.size < 450 * 1024) return file;
+        const bitmap = await decodeScaledBitmap(file, maxDim);
+        let { width, height } = bitmap;
+        const longest = Math.max(width, height);
+        if (longest > maxDim) {
+            const scale = maxDim / longest;
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            bitmap.close?.();
+            return file;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        bitmap.close?.();
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        canvas.width = 0;
+        canvas.height = 0;
+        if (!blob) return file;
+        return new File([blob], file.name.replace(/\.\w+$/, '.jpg') || 'photo.jpg', { type: 'image/jpeg' });
+    } catch {
+        return file;
+    }
+}
+
+/**
+ * Preprocesses a photo on a bounded canvas (smart resize + grayscale + auto-contrast stretch)
+ * with explicit canvas buffer cleanup to keep mobile memory usage low.
  */
 async function preprocessImage(file) {
+    const canvas = document.createElement('canvas');
     try {
-        const bitmap = await createImageBitmap(file);
-        const minDim = 1000;
-        const maxDim = 1800;
+        const minDim = 800;
+        const maxDim = 1280;
+        const bitmap = await decodeScaledBitmap(file, maxDim);
         let { width, height } = bitmap;
         const longest = Math.max(width, height);
         if (longest < minDim) {
@@ -46,11 +100,13 @@ async function preprocessImage(file) {
             height = Math.round(height * scale);
         }
 
-        const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return file;
+        if (!ctx) {
+            bitmap.close?.();
+            return file;
+        }
 
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
@@ -59,7 +115,7 @@ async function preprocessImage(file) {
         ctx.drawImage(bitmap, 0, 0, width, height);
         bitmap.close?.();
 
-        // Pixel-level grayscale + 2%-98% percentile contrast stretch (works even when ctx.filter is unsupported)
+        // Pixel-level grayscale + 2%-98% percentile contrast stretch
         const imgData = ctx.getImageData(0, 0, width, height);
         const data = imgData.data;
         const hist = new Uint32Array(256);
@@ -99,11 +155,16 @@ async function preprocessImage(file) {
         }
         ctx.putImageData(imgData, 0, 0);
 
-        return await new Promise((resolve) => {
+        const outBlob = await new Promise((resolve) => {
             canvas.toBlob((blob) => resolve(blob || file), 'image/png');
         });
+        return outBlob;
     } catch {
         return file;
+    } finally {
+        // Explicitly release canvas backing store RAM before launching Tesseract WASM worker
+        canvas.width = 0;
+        canvas.height = 0;
     }
 }
 

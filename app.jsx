@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
-import { runRealOCR, parseDocumentText, matchSchemesFromProfile } from './src/ocr.js';
+import { runRealOCR, parseDocumentText, matchSchemesFromProfile, downscaleImageFile } from './src/ocr.js';
 import { SCHEMES_DB } from './src/data/schemes.js';
 import {
     isTTSSupported,
@@ -715,9 +715,24 @@ function ScanScreen({ lang, onDone }) {
     const [selectedFile, setSelectedFile] = useState(null);
     const [previewUrl, setPreviewUrl] = useState(null);
     const [fileError, setFileError] = useState('');
-    const cameraInputRef = useRef(null);
+    const [cameraActive, setCameraActive] = useState(false);
+    const [startingCamera, setStartingCamera] = useState(false);
     const galleryInputRef = useRef(null);
+    const videoRef = useRef(null);
+    const cameraStreamRef = useRef(null);
     const cancelledRef = useRef(false);
+
+    const stopCameraStream = useCallback(() => {
+        if (cameraStreamRef.current) {
+            cameraStreamRef.current.getTracks().forEach((tr) => tr.stop());
+            cameraStreamRef.current = null;
+        }
+        if (videoRef.current) {
+            videoRef.current.srcObject = null;
+        }
+        setCameraActive(false);
+        setStartingCamera(false);
+    }, []);
 
     useEffect(() => () => {
         if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -727,32 +742,117 @@ function ScanScreen({ lang, onDone }) {
         cancelledRef.current = false;
         return () => {
             cancelledRef.current = true;
+            stopCameraStream();
         };
-    }, []);
+    }, [stopCameraStream]);
 
-    const selectCamera = () => cameraInputRef.current?.click();
-    const selectGallery = () => galleryInputRef.current?.click();
+    useEffect(() => {
+        if (cameraActive && videoRef.current && cameraStreamRef.current) {
+            videoRef.current.srcObject = cameraStreamRef.current;
+            videoRef.current.play?.().catch(() => {});
+        }
+    }, [cameraActive]);
 
-    const handleFile = (event) => {
-        const file = event.target.files?.[0];
-        event.target.value = '';
-        if (!file) return;
-        if (!file.type.startsWith('image/')) {
-            setFileError(lang === 'hi' ? 'कृपया सही फोटो चुनें।' : 'Please choose a valid image.');
+    // Primary in-app camera avoids Chrome's external camera intent low-memory crash on Android
+    const openInAppCamera = async () => {
+        setFileError('');
+        if (!navigator.mediaDevices?.getUserMedia) {
+            galleryInputRef.current?.click();
             return;
         }
-        if (file.size > 10 * 1024 * 1024) {
-            setFileError(lang === 'hi' ? 'फोटो 10 MB से छोटी होनी चाहिए।' : 'Image must be smaller than 10 MB.');
+        stopCameraStream();
+        setStartingCamera(true);
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                    facingMode: { ideal: 'environment' },
+                    width: { ideal: 1280 },
+                    height: { ideal: 960 },
+                },
+                audio: false,
+            });
+            if (cancelledRef.current) {
+                stream.getTracks().forEach((tr) => tr.stop());
+                return;
+            }
+            cameraStreamRef.current = stream;
+            setCameraActive(true);
+        } catch {
+            // Permission blocked or camera unavailable -> safe file chooser fallback (no capture attribute)
+            stopCameraStream();
+            galleryInputRef.current?.click();
+        } finally {
+            if (!cancelledRef.current) setStartingCamera(false);
+        }
+    };
+
+    const captureFrameFromCamera = async () => {
+        const video = videoRef.current;
+        if (!video || !video.videoWidth || !video.videoHeight) return;
+
+        const maxDim = 1280;
+        let w = video.videoWidth;
+        let h = video.videoHeight;
+        if (Math.max(w, h) > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(video, 0, 0, w, h);
+
+        // Free camera hardware + stream memory immediately before processing OCR/preview
+        stopCameraStream();
+
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+        canvas.width = 0;
+        canvas.height = 0;
+        if (!blob) {
+            setFileError(lang === 'mwr' ? 'फ़ोटो खेंचण में दिक्कत आई।' : lang === 'hi' ? 'फोटो खींचने में समस्या आई।' : 'Failed to capture photo.');
             return;
         }
+
+        const capturedFile = new File([blob], 'card-camera.jpg', { type: 'image/jpeg' });
         if (previewUrl) URL.revokeObjectURL(previewUrl);
         setFileError('');
-        setSelectedFile(file);
-        setPreviewUrl(URL.createObjectURL(file));
+        setSelectedFile(capturedFile);
+        setPreviewUrl(URL.createObjectURL(capturedFile));
+    };
+
+    const selectGallery = () => {
+        stopCameraStream();
+        galleryInputRef.current?.click();
+    };
+
+    const handleFile = async (event) => {
+        const rawFile = event.target.files?.[0];
+        event.target.value = '';
+        if (!rawFile) return;
+        if (!rawFile.type.startsWith('image/')) {
+            setFileError(lang === 'mwr' ? 'सही फ़ोटो चुणो।' : lang === 'hi' ? 'कृपया सही फोटो चुनें।' : 'Please choose a valid image.');
+            return;
+        }
+        if (rawFile.size > 30 * 1024 * 1024) {
+            setFileError(lang === 'mwr' ? 'फ़ोटो 30 MB सूं छोटी होणी चाहिजे।' : lang === 'hi' ? 'फोटो 30 MB से छोटी होनी चाहिए।' : 'Image must be smaller than 30 MB.');
+            return;
+        }
+        setFileError('');
+        // Downscale giant camera/gallery photos right away to protect mobile browser RAM
+        const compactFile = await downscaleImageFile(rawFile, 1280);
+        if (cancelledRef.current) return;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        setSelectedFile(compactFile);
+        setPreviewUrl(URL.createObjectURL(compactFile));
     };
 
     const startScan = async () => {
         if (!selectedFile) return;
+        stopCameraStream();
         setFileError('');
         setStep(1);
         setProgress(5);
@@ -763,13 +863,13 @@ function ScanScreen({ lang, onDone }) {
                 setProgress(Math.max(5, pct));
             });
             if (cancelledRef.current) return;
-            const parsed = parseDocumentText(rawText, baseKey);
+            const parsed = parseDocumentText(rawText, baseKey === 'mwr' ? 'hi' : baseKey);
             onDone(parsed);
         } catch {
             if (cancelledRef.current) return;
             setStep(0);
             setProgress(0);
-            setFileError(lang === 'hi' ? 'फोटो पढ़ने में समस्या आई। कृपया साफ फोटो चुनें।' : 'Could not read image. Please try a clearer photo.');
+            setFileError(lang === 'mwr' ? 'फ़ोटो पढ़ण में दिक्कत आई, साफ फ़ोटो घालो।' : lang === 'hi' ? 'फोटो पढ़ने में समस्या आई। कृपया साफ फोटो चुनें।' : 'Could not read image. Please try a clearer photo.');
         }
     };
 
@@ -784,57 +884,86 @@ function ScanScreen({ lang, onDone }) {
 
                 {step === 0 ? (
                     <>
-                        <input ref={cameraInputRef} onChange={handleFile} accept="image/*" capture="environment" type="file" className="sr-only" />
+                        {/* Without `capture`, Android uses safe lightweight picker rather than killing Chrome tab */}
                         <input ref={galleryInputRef} onChange={handleFile} accept="image/*" type="file" className="sr-only" />
-                        <button type="button" onClick={selectGallery}
-                            className="w-full h-56 rounded-2xl border-2 border-dashed border-[#1A1A1A] hover:border-[#0041CA] bg-[#FFFFEB] flex flex-col items-center justify-center relative overflow-hidden transition-colors mb-5">
-                            {previewUrl ? (
-                                <img src={previewUrl} alt="Document preview" className="w-full h-full object-contain p-3" />
-                            ) : (
-                                <div className="flex flex-col items-center text-center px-6">
-                                    <div className="w-14 h-14 rounded-2xl bg-[#F0D7FF] border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] text-[#1A1A1A] flex items-center justify-center mb-3">
-                                        <ICONS.Image size={28} />
-                                    </div>
-                                    <span className="text-sm font-bold text-[#1A1A1A]">{t.scanPrompt}</span>
-                                </div>
-                            )}
-                        </button>
 
-                        {fileError && <p className="text-xs text-red-600 text-center font-bold mb-3">{fileError}</p>}
-
-                        {previewUrl ? (
+                        {cameraActive ? (
                             <div className="space-y-3">
-                                <button type="button" onClick={startScan}
-                                    className="btn-retro btn-blue w-full py-3.5 text-sm sm:text-base">
-                                    <span>{t.scanAnalyze}</span>
-                                    <ICONS.ArrowRight size={18} />
-                                </button>
-                                <div className="grid grid-cols-2 gap-3">
-                                    <button type="button" onClick={selectCamera}
-                                        className="btn-retro btn-white py-2.5 text-xs">
-                                        <ICONS.Camera size={15} />
-                                        <span>{t.cameraBtn}</span>
+                                <div className="w-full h-64 rounded-2xl border-2 border-[#1A1A1A] bg-black overflow-hidden relative flex items-center justify-center">
+                                    <video
+                                        ref={videoRef}
+                                        autoPlay
+                                        playsInline
+                                        muted
+                                        className="w-full h-full object-cover"
+                                    />
+                                    <div className="pointer-events-none absolute inset-4 border-2 border-dashed border-[#FFA946]/80 rounded-xl" />
+                                </div>
+                                <div className="grid grid-cols-3 gap-2.5">
+                                    <button type="button" onClick={stopCameraStream}
+                                        className="btn-retro btn-white py-3 text-xs col-span-1">
+                                        <span>{lang === 'mwr' ? 'रद्द' : lang === 'hi' ? 'रद्द करें' : 'Cancel'}</span>
                                     </button>
-                                    <button type="button" onClick={selectGallery}
-                                        className="btn-retro btn-white py-2.5 text-xs">
-                                        <ICONS.Image size={15} />
-                                        <span>{t.galleryBtn}</span>
+                                    <button type="button" onClick={captureFrameFromCamera}
+                                        className="btn-retro btn-blue py-3 text-sm col-span-2">
+                                        <ICONS.Camera size={18} />
+                                        <span>{lang === 'mwr' ? 'फ़ोटो खेंचो' : lang === 'hi' ? 'फोटो खींचें' : 'Capture Photo'}</span>
                                     </button>
                                 </div>
                             </div>
                         ) : (
-                            <div className="grid grid-cols-2 gap-3">
-                                <button type="button" onClick={selectCamera}
-                                    className="btn-retro btn-blue py-3.5 text-sm">
-                                    <ICONS.Camera size={18} />
-                                    <span>{t.cameraBtn}</span>
-                                </button>
+                            <>
                                 <button type="button" onClick={selectGallery}
-                                    className="btn-retro btn-lav py-3.5 text-sm">
-                                    <ICONS.Image size={18} />
-                                    <span>{t.galleryBtn}</span>
+                                    className="w-full h-56 rounded-2xl border-2 border-dashed border-[#1A1A1A] hover:border-[#0041CA] bg-[#FFFFEB] flex flex-col items-center justify-center relative overflow-hidden transition-colors mb-5">
+                                    {previewUrl ? (
+                                        <img src={previewUrl} alt="Document preview" className="w-full h-full object-contain p-3" />
+                                    ) : (
+                                        <div className="flex flex-col items-center text-center px-6">
+                                            <div className="w-14 h-14 rounded-2xl bg-[#F0D7FF] border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] text-[#1A1A1A] flex items-center justify-center mb-3">
+                                                <ICONS.Image size={28} />
+                                            </div>
+                                            <span className="text-sm font-bold text-[#1A1A1A]">{t.scanPrompt}</span>
+                                        </div>
+                                    )}
                                 </button>
-                            </div>
+
+                                {fileError && <p className="text-xs text-red-600 text-center font-bold mb-3">{fileError}</p>}
+
+                                {previewUrl ? (
+                                    <div className="space-y-3">
+                                        <button type="button" onClick={startScan}
+                                            className="btn-retro btn-blue w-full py-3.5 text-sm sm:text-base">
+                                            <span>{t.scanAnalyze}</span>
+                                            <ICONS.ArrowRight size={18} />
+                                        </button>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <button type="button" onClick={openInAppCamera} disabled={startingCamera}
+                                                className="btn-retro btn-white py-2.5 text-xs">
+                                                <ICONS.Camera size={15} />
+                                                <span>{t.cameraBtn}</span>
+                                            </button>
+                                            <button type="button" onClick={selectGallery}
+                                                className="btn-retro btn-white py-2.5 text-xs">
+                                                <ICONS.Image size={15} />
+                                                <span>{t.galleryBtn}</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <button type="button" onClick={openInAppCamera} disabled={startingCamera}
+                                            className="btn-retro btn-blue py-3.5 text-sm">
+                                            <ICONS.Camera size={18} />
+                                            <span>{startingCamera ? '...' : t.cameraBtn}</span>
+                                        </button>
+                                        <button type="button" onClick={selectGallery}
+                                            className="btn-retro btn-lav py-3.5 text-sm">
+                                            <ICONS.Image size={18} />
+                                            <span>{t.galleryBtn}</span>
+                                        </button>
+                                    </div>
+                                )}
+                            </>
                         )}
                     </>
                 ) : (

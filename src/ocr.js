@@ -363,10 +363,10 @@ export function matchSchemesFromProfile(profile = {}, rawText = '') {
     const specificTags = new Set();
     const ageNum = parseInt(String(profile.age || '').replace(/[^\d]/g, ''), 10);
 
-    const isFarmer = /farmer|kisan|किसान|khasra|khatauni|खसरा|खतौनी|hectare|bigha|acre|हेक्टेयर|बीघा|एकड़|agriculture|कृषि|खेती|dairy|पशुपालक/i.test(combined);
+    const isFarmer = /farmer|kisan|किसान|khasra|khatauni|खसरा|खसरो|खतौनी|hectare|bigha|acre|हेक्टेयर|बीघा|एकड़|agriculture|कृषि|खेती|खेतीबाड़ी|काश्तकार|करसा|dairy|पशुपालक/i.test(combined);
     const isStudent = /student|marksheet|12th|10th|college|university|school|बोर्ड|मार्कशीट|छात्र|छात्रा|scholarship|पढ़ाई/i.test(combined);
-    const isWorker = /labour|worker|artisan|vendor|मज़दूर|श्रमिक|कारीगर|ठेला|दैनिक|निर्माण/i.test(combined);
-    const isBusiness = /business|shop|udyam|vyapar|व्यापार|दुकान|उद्यम|startup/i.test(combined);
+    const isWorker = /labour|worker|artisan|vendor|मज़दूर|मजदूर|मजूरी|दिहाड़ी|श्रमिक|कारीगर|ठेला|दैनिक|निर्माण/i.test(combined);
+    const isBusiness = /business|shop|udyam|vyapar|व्यापार|दुकान|दुकानदारी|धंधो|धंधा|उद्यम|startup/i.test(combined);
 
     if (isFarmer) specificTags.add('farmer').add('agriculture').add('dairy').add('rural');
     if (isStudent) specificTags.add('student').add('school').add('youth');
@@ -374,7 +374,7 @@ export function matchSchemesFromProfile(profile = {}, rawText = '') {
     if (isBusiness) specificTags.add('business').add('startup').add('youth');
 
     const isWidow = /widow|विधवा|एकल/i.test(combined);
-    const isFemale = isWidow || /\bfemale\b|महिला|devi|देवी|कुमारी|kumari|mother|pregnant|गर्भवती|बालिका|girl|छात्रा/i.test(combined);
+    const isFemale = isWidow || /\bfemale\b|महिला|लुगाई|devi|देवी|कुमारी|kumari|mother|pregnant|गर्भवती|बालिका|girl|छात्रा/i.test(combined);
     if (isWidow) specificTags.add('widow').add('woman');
     else if (isFemale) specificTags.add('woman').add('girl');
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, createContext, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { runRealOCR, parseDocumentText, matchSchemesFromProfile } from './src/ocr.js';
 import { SCHEMES_DB } from './src/data/schemes.js';
@@ -12,7 +12,13 @@ import {
     cleanSpokenAddress,
     parseSpokenStep2,
     parseSpokenDocs,
+    normalizeSpokenForIntent,
 } from './src/voice.js';
+import {
+    APP_LANGUAGES,
+    LANG_MAP,
+    translateTexts,
+} from './src/translate.js';
 
 // ═══════════════════════════════════════════════════════════════
 // CLEAN VECTOR ICON SYSTEM (Zero Emojis)
@@ -156,7 +162,20 @@ const ICONS = {
             <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
         </svg>
     ),
+    Globe: (p) => (
+        <svg xmlns="http://www.w3.org/2000/svg" width={p.size||15} height={p.size||15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={p.className}>
+            <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>
+        </svg>
+    ),
 };
+
+const StringsContext = createContext(null);
+
+function useT(lang) {
+    const ctx = useContext(StringsContext);
+    if (ctx) return ctx;
+    return STRINGS[lang] || STRINGS.en;
+}
 
 // ═══════════════════════════════════════════════════════════════
 // SIMPLE, LOW-LITERACY FRIENDLY COPY
@@ -217,6 +236,14 @@ const STRINGS = {
         tapMic: 'बोलने के लिए माइक दबाएं',
         orTapAnswer: 'या नीचे सही विकल्प चुनें:',
         voiceReady: 'आपकी जानकारी मिल गई!',
+        step1Title: 'अपना नाम और पता लिखें',
+        step2AgeTitle: '1. अपनी उम्र चुनें',
+        step2WorkTitle: '2. अपना काम चुनें',
+        step3DocsTitle: 'आपके पास कौन से कागज़ हैं?',
+        step3DocsSub: 'जो कागज़ हैं उन्हें चुनें या बोलकर बताएं',
+        nextBtn: 'आगे बढ़ें',
+        speakAgeWorkBtn: 'बोलकर उम्र व काम चुनें',
+        speakDocsBtn: 'कागज़ों के नाम बोलें',
     },
     en: {
         appName: 'YojanaSetu',
@@ -273,6 +300,78 @@ const STRINGS = {
         tapMic: 'Tap mic to speak',
         orTapAnswer: 'Or tap an answer below:',
         voiceReady: 'All done! Your schemes are ready.',
+        step1Title: 'Enter Your Name & Address',
+        step2AgeTitle: '1. Choose Age Group',
+        step2WorkTitle: '2. Choose Profession',
+        step3DocsTitle: 'Which documents do you have?',
+        step3DocsSub: 'Select or speak the cards you have',
+        nextBtn: 'Next',
+        speakAgeWorkBtn: 'Speak Your Age & Work',
+        speakDocsBtn: 'Speak Your Documents',
+    },
+    mwr: {
+        appName: 'योजनासेतु',
+        safeBadge: '100% सुरक्षित',
+        back: 'पाछो',
+        stepOf: 'पग {n} / 3',
+        heroTitleP1: 'आपणी',
+        heroTitleAccent: 'योजनावां जाणो।',
+        heroSubtitle: 'एक तरीक़ो चुणो:',
+        scanTitle: 'फ़ोटो घालो',
+        scanHint: 'राशन या आधार कार्ड',
+        voiceTitle: 'जाणकारी भरो',
+        voiceHint: 'कुछ सोरा सवाल',
+        trySample: 'उदाहरण सूं देखो:',
+        demoFarmer: 'किसान',
+        demoWidow: 'महिला / विधवा',
+        demoStudent: 'छात्र',
+        scanHeader: 'कागज़ री फ़ोटो चुणो',
+        scanPrompt: 'नीचै सूं कैमरा या गैलरी चुणो',
+        scanCta: 'फ़ोटो चुणो',
+        cameraBtn: 'कैमरा',
+        galleryBtn: 'गैलरी',
+        scanAnalyze: 'जांच सुरू करो',
+        scanning: 'जांच होय री है...',
+        scanStep1: 'फ़ोटो पढ़ी जा री है',
+        scanStep2: 'आपरी जाणकारी बण री है',
+        scanStep3: 'सरकारी योजनावां खोजी जा री है',
+        privacyNote: 'आपरी फ़ोटो सिर्फ़ आपरे फ़ोन में ई रेवे है।',
+        profileHeader: 'आपरी जाणकारी जांचो',
+        profileSub: 'सब ठीक है तो आगे चालो',
+        edit: 'बदलो',
+        save: 'साचवो',
+        seeSchemes: 'म्हारी योजनावां देखो',
+        name: 'नाम',
+        age: 'उमर (साल में)',
+        location: 'गाँव / शहर',
+        category: 'वरग',
+        work: 'काम / ज़मीन',
+        totalBenefit: 'थांने मिल सके है',
+        perYear: '/ साल',
+        schemesFound: 'योजनावां मिली',
+        filterEducation: 'पढ़ाई अर युवा',
+        filterCash: 'रोकड़ा अर काम',
+        filterHealth: 'सेहत अर बीमा',
+        filterEssentials: 'घर अर दूजी',
+        viewMore: 'और योजनावां देखो',
+        showingOf: 'दिखा री है:',
+        applyBtn: 'अरजी करो',
+        docsNeeded: 'ए 3 कागज़ लागसी:',
+        openPortal: 'सरकारी वेबसाइट खोलो',
+        shareWhatsApp: 'दूजां ने WhatsApp पर जाणकारी भेजो',
+        startNew: 'नवी जांच सुरू करो',
+        listenBtn: 'सुणो',
+        tapMic: 'बोलण वास्तै माइक दबावो',
+        orTapAnswer: 'या नीचै सही विकल्प चुणो:',
+        voiceReady: 'आपरी जाणकारी मिल गी!',
+        step1Title: 'आपरो नाम अर पतो लिखो',
+        step2AgeTitle: '1. आपरी उमर चुणो',
+        step2WorkTitle: '2. आपरो काम चुणो',
+        step3DocsTitle: 'आपरे कनै कुण-सा कागज़ है?',
+        step3DocsSub: 'जे कागज़ है वे चुणो या बोलर बतावो',
+        nextBtn: 'आगे चालो',
+        speakAgeWorkBtn: 'बोलर उमर अर काम चुणो',
+        speakDocsBtn: 'कागज़ां रा नाम बोलो',
     }
 };
 
@@ -281,55 +380,30 @@ const STRINGS = {
 // ═══════════════════════════════════════════════════════════════
 const PERSONAS = {
     farmer: {
-        name: { hi: 'रामलाल मीणा', en: 'Ramlal Meena' },
+        name: { hi: 'रामलाल मीणा', mwr: 'रामलाल मीणा', en: 'Ramlal Meena' },
         age: '46',
-        location: { hi: 'आबूरोड, सिरोही, राजस्थान', en: 'Abu Road, Sirohi, Rajasthan' },
-        category: { hi: 'BPL / जनजाति / ग्रामीण', en: 'BPL / Tribal / Rural' },
-        work: { hi: '1.4 हेक्टेयर / सीमांत किसान', en: '1.4 Hectares / Small Farmer' },
+        location: { hi: 'आबूरोड, सिरोही, राजस्थान', mwr: 'आबूरोड, सिरोही, राजस्थान', en: 'Abu Road, Sirohi, Rajasthan' },
+        category: { hi: 'BPL / जनजाति / ग्रामीण', mwr: 'BPL / जनजाति / गांव', en: 'BPL / Tribal / Rural' },
+        work: { hi: '1.4 हेक्टेयर / सीमांत किसान', mwr: '1.4 हेक्टेयर / किसान', en: '1.4 Hectares / Small Farmer' },
         schemeIds: ['pmkisan', 'tarbandi', 'pmfby', 'kcc', 'pmkusum', 'pmawas', 'ayushman', 'pmsym'],
     },
     widow: {
-        name: { hi: 'सुशीला देवी', en: 'Sushila Devi' },
+        name: { hi: 'सुशीला देवी', mwr: 'सुशीला देवी', en: 'Sushila Devi' },
         age: '38',
-        location: { hi: 'आबूरोड, सिरोही, राजस्थान', en: 'Abu Road, Sirohi, Rajasthan' },
-        category: { hi: 'BPL / OBC / विधवा महिला', en: 'BPL / OBC / Rural Widow' },
-        work: { hi: 'दैनिक मज़दूर / भूमिहीन', en: 'Daily Wage Labour / Landless' },
+        location: { hi: 'आबूरोड, सिरोही, राजस्थान', mwr: 'आबूरोड, सिरोही, राजस्थान', en: 'Abu Road, Sirohi, Rajasthan' },
+        category: { hi: 'BPL / OBC / विधवा महिला', mwr: 'BPL / OBC / विधवा महिला', en: 'BPL / OBC / Rural Widow' },
+        work: { hi: 'दैनिक मज़दूर / भूमिहीन', mwr: 'मजूरी / दिहाड़ी', en: 'Daily Wage Labour / Landless' },
         schemeIds: ['widow_pension', 'palanhar', 'ujjwala', 'pmawas', 'ayushman', 'pmmvy', 'pmsym', 'mudra'],
     },
     student: {
-        name: { hi: 'प्रिया कुमारी', en: 'Priya Kumari' },
+        name: { hi: 'प्रिया कुमारी', mwr: 'प्रिया कुमारी', en: 'Priya Kumari' },
         age: '19',
-        location: { hi: 'जयपुर ग्रामीण, राजस्थान', en: 'Jaipur Rural, Rajasthan' },
-        category: { hi: 'BPL / SC / छात्रा', en: 'BPL / SC / Student' },
-        work: { hi: '12वीं कक्षा / कॉलेज प्रवेश', en: '12th Pass / College Entry' },
+        location: { hi: 'जयपुर ग्रामीण, राजस्थान', mwr: 'जयपुर गांव, राजस्थान', en: 'Jaipur Rural, Rajasthan' },
+        category: { hi: 'BPL / SC / छात्रा', mwr: 'BPL / SC / छात्रा', en: 'BPL / SC / Student' },
+        work: { hi: '12वीं कक्षा / कॉलेज प्रवेश', mwr: '12वीं / कॉलेज पढ़ाई', en: '12th Pass / College Entry' },
         schemeIds: ['nsp', 'scholarship', 'pmkvy', 'palanhar', 'ayushman', 'sukanya'],
     },
 };
-
-const VOICE_STEPS = [
-    {
-        q: { hi: 'आप क्या काम करते हैं?', en: 'What work do you do?' },
-        options: {
-            hi: ['खेती / किसान', 'दैनिक मज़दूरी', 'पढ़ाई / छात्र'],
-            en: ['Farmer / Agriculture', 'Daily Wage Labour', 'Student'],
-        },
-        personaMap: ['farmer', 'widow', 'student'],
-    },
-    {
-        q: { hi: 'क्या आपके पास राशन कार्ड या जन आधार है?', en: 'Do you have a Ration Card or Jan Aadhaar?' },
-        options: {
-            hi: ['हाँ, मेरे पास है', 'नहीं / बनवाना है'],
-            en: ['Yes, I have it', 'No / Need one'],
-        },
-    },
-    {
-        q: { hi: 'क्या घर में कोई बच्चे स्कूल जाते हैं?', en: 'Do any children in your home go to school?' },
-        options: {
-            hi: ['हाँ, जाते हैं', 'नहीं'],
-            en: ['Yes, they do', 'No'],
-        },
-    },
-];
 
 // ═══════════════════════════════════════════════════════════════
 // ANIMATED COUNTER HOOK
@@ -354,6 +428,7 @@ function useCountUp(target, duration = 1200) {
 // CLIENT-SIDE TTS SPEAKER BUTTON (HINDI + ENGLISH)
 // ═══════════════════════════════════════════════════════════════
 function SpeakButton({ text, lang, compact = false }) {
+    const t = useT(lang);
     const [speaking, setSpeaking] = useState(false);
 
     useEffect(() => () => {
@@ -381,8 +456,8 @@ function SpeakButton({ text, lang, compact = false }) {
             <button
                 type="button"
                 onClick={handleToggle}
-                aria-label={lang === 'hi' ? 'सुनें' : 'Listen'}
-                title={lang === 'hi' ? 'सुनें' : 'Listen'}
+                aria-label={t.listenBtn}
+                title={t.listenBtn}
                 className={`w-8 h-8 rounded-full border border-[#1A1A1A] flex items-center justify-center shrink-0 transition-colors ${
                     speaking
                         ? 'bg-[#FFA946] text-[#1A1A1A] shadow-[1.5px_1.5px_0_#1A1A1A]'
@@ -407,64 +482,162 @@ function SpeakButton({ text, lang, compact = false }) {
             <ICONS.Volume2 size={14} />
             <span>
                 {speaking
-                    ? (lang === 'hi' ? 'रोकें' : 'Stop')
-                    : (lang === 'hi' ? 'सुनें' : 'Listen')}
+                    ? (lang === 'mwr' ? 'रोको' : lang === 'hi' ? 'रोकें' : 'Stop')
+                    : t.listenBtn}
             </span>
         </button>
     );
 }
 
 // ═══════════════════════════════════════════════════════════════
+// ALL INDIAN LANGUAGES + MARWARI MODAL (FREE, ZERO-SETUP)
+// ═══════════════════════════════════════════════════════════════
+function LanguageModal({ open, onClose, lang, setLang }) {
+    useEffect(() => {
+        if (!open) return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
+
+    if (!open) return null;
+
+    const isMwr = lang === 'mwr';
+    const isHi = lang === 'hi';
+
+    return createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
+            <div className="absolute inset-0 bg-[#1A1A1A]/60 backdrop-blur-sm" onClick={onClose} />
+            <div className="relative bg-[#FFFFEB] border-2 border-[#1A1A1A] rounded-3xl max-w-lg w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 shadow-[7px_7px_0_#1A1A1A] modal-enter z-10" role="dialog" aria-modal="true">
+                <button type="button" onClick={onClose} aria-label="Close"
+                    className="sticky float-right top-0 w-8 h-8 rounded-full bg-white border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] hover:bg-[#FFA946] flex items-center justify-center text-[#1A1A1A]">
+                    <ICONS.X size={15} />
+                </button>
+
+                <div className="flex items-center gap-2 mb-1">
+                    <span className="w-7 h-7 rounded-lg bg-[#0041CA] text-white border border-[#1A1A1A] flex items-center justify-center">
+                        <ICONS.Globe size={15} />
+                    </span>
+                    <h3 className="font-extrabold text-lg text-[#1A1A1A]">
+                        {isMwr ? 'आपणी भाषा चुणो (मारवाड़ी + 23)' : isHi ? 'अपनी भाषा चुनें (मारवाड़ी + 23)' : 'Choose Your Language'}
+                    </h3>
+                </div>
+                <p className="text-xs text-[#4A4A43] mb-4">
+                    {isMwr
+                        ? 'मारवाड़ी, हिंदी, अंग्रेज़ी अर सब भारतीय भाषावां बिना कोई सेटअप रे तुरंत चाले है।'
+                        : isHi
+                            ? 'मारवाड़ी, हिंदी, अंग्रेज़ी और सभी भारतीय भाषाएं बिना किसी सेटअप के तुरंत काम करती हैं।'
+                            : 'Instant support for Marwari, Hindi, English, and 20+ Indian languages with zero setup.'}
+                </p>
+
+                {/* All Languages Grid (Marwari Highlighted First) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {APP_LANGUAGES.map((item) => {
+                        const active = lang === item.code;
+                        const isFeaturedMwr = item.code === 'mwr';
+                        return (
+                            <button
+                                key={item.code}
+                                type="button"
+                                onClick={() => { setLang(item.code); onClose(); }}
+                                className={`p-2.5 rounded-xl border-2 border-[#1A1A1A] text-left transition-all flex items-center justify-between gap-1.5 ${
+                                    active
+                                        ? 'bg-[#0041CA] text-white shadow-[2px_2px_0_#1A1A1A]'
+                                        : isFeaturedMwr
+                                            ? 'bg-[#FFA946]/35 hover:bg-[#FFA946]/60 text-[#1A1A1A]'
+                                            : 'bg-white hover:bg-[#F0D7FF] text-[#1A1A1A]'
+                                }`}
+                            >
+                                <div className="min-w-0">
+                                    <div className="text-xs font-extrabold truncate">{item.native}</div>
+                                    <div className={`text-[10px] truncate ${active ? 'text-white/80' : 'text-[#4A4A43]'}`}>
+                                        {item.en}
+                                    </div>
+                                </div>
+                                {active && <ICONS.Check size={14} className="shrink-0" />}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>,
+        document.body
+    );
+}
+
+// ═══════════════════════════════════════════════════════════════
 // RETRO-EDITORIAL HEADER WITH STEP PROGRESS
 // ═══════════════════════════════════════════════════════════════
-function Header({ lang, setLang, stepNumber, onBack, onHome }) {
-    const t = STRINGS[lang];
+function Header({ lang, setLang, stepNumber, onBack, onHome, onOpenLanguages }) {
+    const t = useT(lang);
     const isHome = stepNumber === 0;
+    const activeLangMeta = LANG_MAP[lang];
+    const isExtraLang = lang !== 'mwr' && lang !== 'hi' && lang !== 'en';
 
     return (
         <header className="sticky top-0 z-40 bg-[#FFFFEB]/95 backdrop-blur-md border-b border-[#E4E4D0]">
-            <div className="max-w-3xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
+            <div className="max-w-3xl mx-auto px-3 sm:px-4 h-16 flex items-center justify-between gap-2">
                 {/* Left: Back or Brand */}
                 {!isHome ? (
-                    <button onClick={onBack} className="btn-retro btn-white py-2 px-3.5 text-xs">
-                        <ICONS.ArrowLeft size={15} />
-                        <span>{t.back}</span>
+                    <button onClick={onBack} className="btn-retro btn-white py-1.5 sm:py-2 px-2.5 sm:px-3 text-xs shrink-0">
+                        <ICONS.ArrowLeft size={14} />
+                        <span className="hidden xs:inline sm:inline">{t.back}</span>
                     </button>
                 ) : (
-                    <button onClick={onHome} className="flex items-center gap-2.5 text-left group">
+                    <button onClick={onHome} className="flex items-center gap-2 text-left group shrink-0">
                         <div className="w-8 h-8 rounded-lg bg-[#0041CA] border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] flex items-center justify-center text-white font-extrabold text-sm group-hover:scale-105 transition-transform">
                             य
                         </div>
-                        <span className="font-sans font-extrabold text-lg text-[#1A1A1A] tracking-tight">{t.appName}</span>
+                        <span className="font-sans font-extrabold text-base sm:text-lg text-[#1A1A1A] tracking-tight">{t.appName}</span>
                     </button>
                 )}
 
                 {/* Center: Step Indicator or Safe Pill */}
                 {!isHome ? (
-                    <div className="flex flex-col items-center gap-1.5 min-w-[110px]">
-                        <span className="font-mono text-xs font-bold text-[#4A4A43]">
+                    <div className="flex flex-col items-center gap-1 min-w-[74px]">
+                        <span className="font-mono text-[10px] sm:text-[11px] font-bold text-[#4A4A43] whitespace-nowrap">
                             {t.stepOf.replace('{n}', String(stepNumber))}
                         </span>
-                        <div className="flex items-center gap-1.5 w-24">
+                        <div className="flex items-center gap-1 w-16 sm:w-24">
                             {[1, 2, 3].map(n => (
                                 <div key={n} className={`h-2 flex-1 rounded-full border border-[#1A1A1A] transition-colors ${n <= stepNumber ? 'bg-[#0041CA]' : 'bg-white'}`} />
                             ))}
                         </div>
                     </div>
                 ) : (
-                    <div className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-[#1A1A1A] bg-[#34D399]/30 border border-[#1A1A1A] shadow-[1.5px_1.5px_0_#1A1A1A] px-3 py-1 rounded-full">
+                    <div className="hidden md:inline-flex items-center gap-1.5 text-xs font-bold text-[#1A1A1A] bg-[#34D399]/30 border border-[#1A1A1A] shadow-[1.5px_1.5px_0_#1A1A1A] px-3 py-1 rounded-full">
                         <ICONS.Lock size={13} />
                         <span>{t.safeBadge}</span>
                     </div>
                 )}
 
-                {/* Right: Language Toggle */}
-                <button onClick={() => setLang(l => l === 'hi' ? 'en' : 'hi')}
-                    className="btn-retro btn-white py-1.5 px-3.5 text-xs shadow-[2px_2px_0_#1A1A1A]">
-                    <span className={lang === 'hi' ? 'text-[#0041CA] font-black' : 'text-[#8C8C80]'}>हिंदी</span>
-                    <span className="text-[#C9C9B8]">/</span>
-                    <span className={lang === 'en' ? 'text-[#0041CA] font-black' : 'text-[#8C8C80]'}>EN</span>
-                </button>
+                {/* Right: Instant Marwari / Hindi / EN + All Languages Pill */}
+                <div className="flex items-center shrink-0">
+                    <div className="inline-flex items-center bg-white border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] rounded-full overflow-hidden text-[11px] sm:text-xs font-extrabold">
+                        <button type="button" onClick={() => setLang('mwr')}
+                            className={`px-2 sm:px-2.5 py-1.5 transition-colors ${lang === 'mwr' ? 'bg-[#FFA946] text-[#1A1A1A]' : 'text-[#4A4A43] hover:bg-[#F6F6E0]'}`}>
+                            मारवाड़ी
+                        </button>
+                        <button type="button" onClick={() => setLang('hi')}
+                            className={`px-2 sm:px-2.5 py-1.5 border-l border-[#1A1A1A] transition-colors ${lang === 'hi' ? 'bg-[#0041CA] text-white' : 'text-[#4A4A43] hover:bg-[#F6F6E0]'}`}>
+                            हिंदी
+                        </button>
+                        <button type="button" onClick={() => setLang('en')}
+                            className={`px-2 sm:px-2.5 py-1.5 border-l border-[#1A1A1A] transition-colors ${lang === 'en' ? 'bg-[#0041CA] text-white' : 'text-[#4A4A43] hover:bg-[#F6F6E0]'}`}>
+                            EN
+                        </button>
+                        <button type="button" onClick={onOpenLanguages}
+                            title="More Languages"
+                            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 border-l border-[#1A1A1A] transition-colors ${
+                                isExtraLang
+                                    ? 'bg-[#34D399] text-[#1A1A1A]'
+                                    : 'bg-[#F0D7FF] hover:bg-[#e5bffc] text-[#1A1A1A]'
+                            }`}>
+                            <ICONS.Globe size={12} />
+                            {isExtraLang && <span className="max-w-[54px] truncate">{activeLangMeta?.native}</span>}
+                        </button>
+                    </div>
+                </div>
             </div>
         </header>
     );
@@ -474,7 +647,7 @@ function Header({ lang, setLang, stepNumber, onBack, onHome }) {
 // STEP 0: HOME (2 CLEAR CHOICES, RETRO-EDITORIAL STYLE)
 // ═══════════════════════════════════════════════════════════════
 function LandingScreen({ lang, onScan, onVoice }) {
-    const t = STRINGS[lang];
+    const t = useT(lang);
 
     return (
         <div className="step-enter min-h-[calc(100vh-64px)] px-4 py-8 sm:py-12 max-w-2xl mx-auto flex flex-col items-center justify-center">
@@ -535,7 +708,8 @@ function LandingScreen({ lang, onScan, onVoice }) {
 // STEP 1A: DOCUMENT SCANNER
 // ═══════════════════════════════════════════════════════════════
 function ScanScreen({ lang, onDone }) {
-    const t = STRINGS[lang];
+    const t = useT(lang);
+    const baseKey = lang === 'mwr' ? 'mwr' : lang === 'hi' ? 'hi' : 'en';
     const [step, setStep] = useState(0);
     const [progress, setProgress] = useState(0);
     const [selectedFile, setSelectedFile] = useState(null);
@@ -589,7 +763,7 @@ function ScanScreen({ lang, onDone }) {
                 setProgress(Math.max(5, pct));
             });
             if (cancelledRef.current) return;
-            const parsed = parseDocumentText(rawText, lang);
+            const parsed = parseDocumentText(rawText, baseKey);
             onDone(parsed);
         } catch {
             if (cancelledRef.current) return;
@@ -708,35 +882,36 @@ function ScanScreen({ lang, onDone }) {
 // STEP 1B: 3-STEP MANUAL INFO ENTRY (NAME/ADDRESS -> AGE/WORK -> DOCS)
 // ═══════════════════════════════════════════════════════════════
 const AGE_GROUPS = [
-    { id: 'under18', age: '15', hi: '18 से कम', en: 'Under 18' },
-    { id: '18to35', age: '25', hi: '18 - 35 साल', en: '18 - 35 Years' },
-    { id: '36to59', age: '45', hi: '36 - 59 साल', en: '36 - 59 Years' },
-    { id: '60plus', age: '65', hi: '60+ साल (वरिष्ठ)', en: '60+ Years (Senior)' },
+    { id: 'under18', age: '15', hi: '18 से कम', mwr: '18 सूं कम', en: 'Under 18' },
+    { id: '18to35', age: '25', hi: '18 - 35 साल', mwr: '18 - 35 साल', en: '18 - 35 Years' },
+    { id: '36to59', age: '45', hi: '36 - 59 साल', mwr: '36 - 59 साल', en: '36 - 59 Years' },
+    { id: '60plus', age: '65', hi: '60+ साल (वरिष्ठ)', mwr: '60+ साल (बुजुर्ग)', en: '60+ Years (Senior)' },
 ];
 
 const PROFESSIONS = [
-    { id: 'farmer', hi: 'किसान / खेती', en: 'Farmer / Agriculture' },
-    { id: 'worker', hi: 'मज़दूर / श्रमिक', en: 'Daily Wage Worker' },
-    { id: 'student', hi: 'छात्र / पढ़ाई', en: 'Student / Education' },
-    { id: 'business', hi: 'दुकान / व्यापार', en: 'Small Business / Shop' },
-    { id: 'homemaker', hi: 'गृहणी / महिला', en: 'Homemaker / Woman' },
+    { id: 'farmer', hi: 'किसान / खेती', mwr: 'किसान / खेतीबाड़ी', en: 'Farmer / Agriculture' },
+    { id: 'worker', hi: 'मज़दूर / श्रमिक', mwr: 'मजदूर / दिहाड़ी', en: 'Daily Wage Worker' },
+    { id: 'student', hi: 'छात्र / पढ़ाई', mwr: 'छात्र / पढ़ाई', en: 'Student / Education' },
+    { id: 'business', hi: 'दुकान / व्यापार', mwr: 'दुकान / धंधो', en: 'Small Business / Shop' },
+    { id: 'homemaker', hi: 'गृहणी / महिला', mwr: 'गृहणी / घर रो काम', en: 'Homemaker / Woman' },
 ];
 
 const DOCUMENT_OPTIONS = [
-    { id: 'aadhaar', hi: 'आधार कार्ड', en: 'Aadhaar Card', tagText: 'Aadhaar' },
-    { id: 'janaadhaar', hi: 'जन आधार (राजस्थान)', en: 'Jan Aadhaar (Rajasthan)', tagText: 'Jan Aadhaar Rajasthan' },
-    { id: 'bpl', hi: 'राशन कार्ड / BPL', en: 'Ration Card / BPL', tagText: 'BPL Ration Card' },
-    { id: 'land', hi: 'ज़मीन / खसरा कागज़', en: 'Land / Khasra Paper', tagText: 'Khasra Farmer Land' },
-    { id: 'sc', hi: 'SC प्रमाण पत्र', en: 'SC Certificate', tagText: 'SC' },
-    { id: 'st', hi: 'ST प्रमाण पत्र', en: 'ST Certificate', tagText: 'ST' },
-    { id: 'obc', hi: 'OBC प्रमाण पत्र', en: 'OBC Certificate', tagText: 'OBC' },
-    { id: 'ews', hi: 'EWS प्रमाण पत्र', en: 'EWS Certificate', tagText: 'EWS' },
-    { id: 'widow', hi: 'विधवा / एकल नारी', en: 'Widow / Single Woman', tagText: 'Widow' },
-    { id: 'disabled', hi: 'दिव्यांग कार्ड', en: 'Divyang Card', tagText: 'Divyang Disabled' },
+    { id: 'aadhaar', hi: 'आधार कार्ड', mwr: 'आधार कार्ड', en: 'Aadhaar Card', tagText: 'Aadhaar' },
+    { id: 'janaadhaar', hi: 'जन आधार (राजस्थान)', mwr: 'जन आधार (राजस्थान)', en: 'Jan Aadhaar (Rajasthan)', tagText: 'Jan Aadhaar Rajasthan' },
+    { id: 'bpl', hi: 'राशन कार्ड / BPL', mwr: 'राशन कार्ड / BPL', en: 'Ration Card / BPL', tagText: 'BPL Ration Card' },
+    { id: 'land', hi: 'ज़मीन / खसरा कागज़', mwr: 'ज़मीन / खसरो कागज़', en: 'Land / Khasra Paper', tagText: 'Khasra Farmer Land' },
+    { id: 'sc', hi: 'SC प्रमाण पत्र', mwr: 'SC कागज़', en: 'SC Certificate', tagText: 'SC' },
+    { id: 'st', hi: 'ST प्रमाण पत्र', mwr: 'ST कागज़', en: 'ST Certificate', tagText: 'ST' },
+    { id: 'obc', hi: 'OBC प्रमाण पत्र', mwr: 'OBC कागज़', en: 'OBC Certificate', tagText: 'OBC' },
+    { id: 'ews', hi: 'EWS प्रमाण पत्र', mwr: 'EWS कागज़', en: 'EWS Certificate', tagText: 'EWS' },
+    { id: 'widow', hi: 'विधवा / एकल नारी', mwr: 'विधवा / एकल लुगाई', en: 'Widow / Single Woman', tagText: 'Widow' },
+    { id: 'disabled', hi: 'दिव्यांग कार्ड', mwr: 'दिव्यांग कार्ड', en: 'Divyang Card', tagText: 'Divyang Disabled' },
 ];
 
 function ManualEntryScreen({ lang, onDone }) {
-    const t = STRINGS[lang];
+    const t = useT(lang);
+    const baseKey = lang === 'mwr' ? 'mwr' : lang === 'hi' ? 'hi' : 'en';
     const [subStep, setSubStep] = useState(1); // 1 | 2 | 3
     const [name, setName] = useState('');
     const [address, setAddress] = useState('');
@@ -781,16 +956,19 @@ function ManualEntryScreen({ lang, onDone }) {
         stopRecRef.current = startListening({
             lang: voiceLang,
             onInterim: (txt) => setInterimTranscript(txt),
-            onResult: (spoken) => {
+            onResult: async (spoken) => {
                 setInterimTranscript('');
                 if (target === 'name') {
-                    const cleaned = cleanSpokenName(spoken);
+                    const normalized = await normalizeSpokenForIntent(spoken, voiceLang);
+                    const cleaned = cleanSpokenName(voiceLang === 'mwr' || voiceLang === 'hi' || voiceLang === 'en' ? spoken : normalized);
                     if (cleaned) setName(cleaned);
                 } else if (target === 'address') {
-                    const cleaned = cleanSpokenAddress(spoken);
+                    const normalized = await normalizeSpokenForIntent(spoken, voiceLang);
+                    const cleaned = cleanSpokenAddress(voiceLang === 'mwr' || voiceLang === 'hi' || voiceLang === 'en' ? spoken : normalized);
                     if (cleaned) setAddress(cleaned);
                 } else if (target === 'step2') {
-                    const parsed = parseSpokenStep2(spoken);
+                    const normalized = await normalizeSpokenForIntent(spoken, voiceLang);
+                    const parsed = parseSpokenStep2(normalized);
                     if (parsed.ageGroup) setAgeGroup(parsed.ageGroup);
                     if (parsed.profession) setProfession(parsed.profession);
                     if (!parsed.ageGroup && !parsed.profession) {
@@ -799,7 +977,8 @@ function ManualEntryScreen({ lang, onDone }) {
                             : `Could not match "${spoken}" — please speak age & profession or tap options.`);
                     }
                 } else if (target === 'step3') {
-                    const docIds = parseSpokenDocs(spoken);
+                    const normalized = await normalizeSpokenForIntent(spoken, voiceLang);
+                    const docIds = parseSpokenDocs(normalized);
                     if (docIds.length > 0) {
                         setSelectedDocs(prev => Array.from(new Set([...prev, ...docIds])));
                     } else {
@@ -819,6 +998,11 @@ function ManualEntryScreen({ lang, onDone }) {
     };
 
     const stepPromptAudio = useMemo(() => {
+        if (lang === 'mwr') {
+            if (subStep === 1) return 'पग एक। आपरो पूरो नाम अर पतो लिखो या माइक दबाने बोलो।';
+            if (subStep === 2) return 'पग दो। आपरी उमर अर काम चुणो या बोलर बतावो।';
+            return 'पग तीन। आपरे कनै कुण-सा कागज़ है, वे चुणो या बोलर बतावो।';
+        }
         if (lang === 'hi') {
             if (subStep === 1) return 'कदम एक। कृपया अपना पूरा नाम और पता लिखें या माइक दबाकर बोलें।';
             if (subStep === 2) return 'कदम दो। कृपया अपनी उम्र और काम चुनें या बोलकर बताएं।';
@@ -870,13 +1054,25 @@ function ManualEntryScreen({ lang, onDone }) {
                 name: name.trim(),
                 age: ageObj?.age || '25',
                 location: address.trim(),
-                category: docObjs.map(d => d[lang]).join(' / '),
-                work: profObj ? profObj[lang] : '',
+                category: docObjs.map(d => d[baseKey]).join(' / '),
+                work: profObj ? profObj[baseKey] : '',
             };
             const docKeywords = docObjs.map(d => d.tagText).join(' ');
             onDone(profile, docKeywords);
         }
     };
+
+    const voiceLangOptions = useMemo(() => {
+        const base = [
+            { code: 'mwr', label: 'मारवाड़ी' },
+            { code: 'hi', label: 'हिंदी' },
+            { code: 'en', label: 'EN' },
+        ];
+        if (lang !== 'mwr' && lang !== 'hi' && lang !== 'en') {
+            base.unshift({ code: lang, label: LANG_MAP[lang]?.native || lang });
+        }
+        return base;
+    }, [lang]);
 
     return (
         <div className="step-enter min-h-[calc(100vh-64px)] px-4 py-8 max-w-md mx-auto flex flex-col items-center justify-center">
@@ -901,17 +1097,14 @@ function ManualEntryScreen({ lang, onDone }) {
                     )}
                 </div>
 
-                {/* Compact Voice Language Switcher (when browser STT is supported) */}
+                {/* Compact Voice Language Switcher (when browser STT or BHASHINI ASR is supported) */}
                 {sttSupported && (
                     <div className="flex items-center justify-between bg-[#FFFFEB] border border-[#1A1A1A] rounded-xl px-3 py-1.5 mb-4 text-[11px] font-bold">
                         <span className="text-[#4A4A43]">
                             {lang === 'hi' ? 'बोलकर लिखने की भाषा:' : 'Voice Language:'}
                         </span>
-                        <div className="flex items-center gap-1">
-                            {[
-                                { code: 'hi', label: 'हिंदी' },
-                                { code: 'en', label: 'EN' },
-                            ].map(v => (
+                        <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {voiceLangOptions.map(v => (
                                 <button
                                     key={v.code}
                                     type="button"
@@ -937,7 +1130,7 @@ function ManualEntryScreen({ lang, onDone }) {
                 {subStep === 1 && (
                     <div className="space-y-4">
                         <h2 className="text-xl font-extrabold text-[#1A1A1A]">
-                            {lang === 'hi' ? 'अपना नाम और पता लिखें' : 'Enter Your Name & Address'}
+                            {t.step1Title}
                         </h2>
                         <div>
                             <label className="block font-mono text-[11px] font-bold text-[#4A4A43] uppercase mb-1.5">
@@ -1015,13 +1208,13 @@ function ManualEntryScreen({ lang, onDone }) {
                                 <span>
                                     {listeningTarget === 'step2'
                                         ? (lang === 'hi' ? 'सुन रहे हैं... बोलें (जैसे: 25 साल किसान)' : 'Listening... (e.g. 25 years farmer)')
-                                        : (lang === 'hi' ? 'बोलकर उम्र व काम चुनें' : 'Speak Your Age & Work')}
+                                        : t.speakAgeWorkBtn}
                                 </span>
                             </button>
                         )}
                         <div>
                             <h2 className="text-lg font-extrabold text-[#1A1A1A] mb-2.5">
-                                {lang === 'hi' ? '1. अपनी उम्र चुनें' : '1. Choose Age Group'}
+                                {t.step2AgeTitle}
                             </h2>
                             <div className="grid grid-cols-2 gap-2.5">
                                 {AGE_GROUPS.map((ag) => (
@@ -1035,7 +1228,7 @@ function ManualEntryScreen({ lang, onDone }) {
                                                 : 'bg-[#FFFFEB] hover:bg-[#F0D7FF] text-[#1A1A1A]'
                                         }`}
                                     >
-                                        {ag[lang]}
+                                        {ag[baseKey]}
                                     </button>
                                 ))}
                             </div>
@@ -1043,7 +1236,7 @@ function ManualEntryScreen({ lang, onDone }) {
 
                         <div>
                             <h2 className="text-lg font-extrabold text-[#1A1A1A] mb-2.5">
-                                {lang === 'hi' ? '2. अपना काम चुनें' : '2. Choose Profession'}
+                                {t.step2WorkTitle}
                             </h2>
                             <div className="grid grid-cols-1 gap-2">
                                 {PROFESSIONS.map((prof) => (
@@ -1057,7 +1250,7 @@ function ManualEntryScreen({ lang, onDone }) {
                                                 : 'bg-[#FFFFEB] hover:bg-[#F0D7FF] text-[#1A1A1A]'
                                         }`}
                                     >
-                                        <span>{prof[lang]}</span>
+                                        <span>{prof[baseKey]}</span>
                                         {profession === prof.id && <ICONS.Check size={16} />}
                                     </button>
                                 ))}
@@ -1070,10 +1263,10 @@ function ManualEntryScreen({ lang, onDone }) {
                 {subStep === 3 && (
                     <div>
                         <h2 className="text-xl font-extrabold text-[#1A1A1A] mb-1">
-                            {lang === 'hi' ? 'आपके पास कौन से कागज़ हैं?' : 'Which documents do you have?'}
+                            {t.step3DocsTitle}
                         </h2>
                         <p className="text-xs text-[#4A4A43] mb-3">
-                            {lang === 'hi' ? 'जो कागज़ हैं उन्हें चुनें या बोलकर बताएं' : 'Select or speak the cards you have'}
+                            {t.step3DocsSub}
                         </p>
                         {sttSupported && (
                             <button
@@ -1089,7 +1282,7 @@ function ManualEntryScreen({ lang, onDone }) {
                                 <span>
                                     {listeningTarget === 'step3'
                                         ? (lang === 'hi' ? 'सुन रहे हैं... (जैसे: आधार और राशन कार्ड)' : 'Listening... (e.g. Aadhaar and Ration card)')
-                                        : (lang === 'hi' ? 'कागज़ों के नाम बोलें' : 'Speak Your Documents')}
+                                        : t.speakDocsBtn}
                                 </span>
                             </button>
                         )}
@@ -1107,7 +1300,7 @@ function ManualEntryScreen({ lang, onDone }) {
                                                 : 'bg-[#FFFFEB] hover:bg-[#F0D7FF] text-[#1A1A1A]'
                                         }`}
                                     >
-                                        <span>{doc[lang]}</span>
+                                        <span>{doc[baseKey]}</span>
                                         {active && <ICONS.Check size={14} className="shrink-0" />}
                                     </button>
                                 );
@@ -1127,7 +1320,7 @@ function ManualEntryScreen({ lang, onDone }) {
                 >
                     <span>
                         {subStep < 3
-                            ? (lang === 'hi' ? 'आगे बढ़ें' : 'Next')
+                            ? t.nextBtn
                             : t.seeSchemes}
                     </span>
                     <ICONS.ArrowRight size={18} />
@@ -1141,7 +1334,8 @@ function ManualEntryScreen({ lang, onDone }) {
 // STEP 2: SIMPLE PROFILE CONFIRMATION
 // ═══════════════════════════════════════════════════════════════
 function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, onUnlock }) {
-    const t = STRINGS[lang];
+    const t = useT(lang);
+    const baseKey = lang === 'mwr' ? 'mwr' : lang === 'hi' ? 'hi' : 'en';
     const p = PERSONAS[persona];
     const [editing, setEditing] = useState(false);
     const [showRawText, setShowRawText] = useState(false);
@@ -1161,11 +1355,11 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
     }, []);
 
     const baseProfile = ocrResult ? ocrResult.profile : {
-        name: p.name[lang],
+        name: p.name[baseKey],
         age: p.age,
-        location: p.location[lang],
-        category: p.category[lang],
-        work: p.work[lang],
+        location: p.location[baseKey],
+        category: p.category[baseKey],
+        work: p.work[baseKey],
     };
 
     const currentValues = useMemo(() => ({
@@ -1257,9 +1451,13 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
 
     const profileSummaryAudio = useMemo(() => {
         if (hasMissingFields) {
+            if (lang === 'mwr') return 'पीळा डिब्बा में खाली जाणकारी लिखो या माइक दबाने बोलो।';
             return lang === 'hi'
                 ? 'कृपया पीले डिब्बे में दी गई खाली जानकारी लिखें या माइक दबाकर बोलें।'
                 : 'Please fill in or speak the highlighted missing details.';
+        }
+        if (lang === 'mwr') {
+            return `आपरी जाणकारी। नाम: ${draft.name}। उमर: ${draft.age} साल। गाँव: ${draft.location}। वरग: ${draft.category}। काम: ${draft.work}। सब ठीक है तो म्हारी योजनावां देखो दबावो।`;
         }
         return lang === 'hi'
             ? `आपकी जानकारी। नाम: ${draft.name}। उम्र: ${draft.age} साल। पता: ${draft.location}। वर्ग: ${draft.category}। काम: ${draft.work}। सब सही हो तो मेरी योजनाएं देखें दबाएं।`
@@ -1267,20 +1465,24 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
     }, [hasMissingFields, lang, draft.name, draft.age, draft.location, draft.category, draft.work]);
 
     const quickChoices = {
-        category: lang === 'hi'
-            ? ['BPL / गरीब परिवार', 'SC / ST', 'OBC', 'सामान्य / EWS', 'विधवा / एकल महिला']
-            : ['BPL', 'SC / ST', 'OBC', 'General / EWS', 'Widow / Single Woman'],
-        work: lang === 'hi'
-            ? ['किसान / खेती', 'मज़दूर / श्रमिक', 'छात्र / पढ़ाई', 'दुकान / व्यापार', 'गृहणी']
-            : ['Farmer', 'Daily Wage Worker', 'Student', 'Small Business', 'Homemaker'],
+        category: lang === 'mwr'
+            ? ['BPL / गरीब परिवार', 'SC / ST', 'OBC', 'सामान्य / EWS', 'विधवा / एकल लुगाई']
+            : lang === 'hi'
+                ? ['BPL / गरीब परिवार', 'SC / ST', 'OBC', 'सामान्य / EWS', 'विधवा / एकल महिला']
+                : ['BPL', 'SC / ST', 'OBC', 'General / EWS', 'Widow / Single Woman'],
+        work: lang === 'mwr'
+            ? ['किसान / खेतीबाड़ी', 'मजदूर / दिहाड़ी', 'छात्र / पढ़ाई', 'दुकान / धंधो', 'गृहणी']
+            : lang === 'hi'
+                ? ['किसान / खेती', 'मज़दूर / श्रमिक', 'छात्र / पढ़ाई', 'दुकान / व्यापार', 'गृहणी']
+                : ['Farmer', 'Daily Wage Worker', 'Student', 'Small Business', 'Homemaker'],
     };
 
     const placeholders = {
-        name: lang === 'hi' ? 'अपना पूरा नाम लिखें' : 'Enter your full name',
-        age: lang === 'hi' ? 'अपनी उम्र लिखें (जैसे: 22)' : 'Enter your age (e.g. 22)',
-        location: lang === 'hi' ? 'गाँव / शहर व राज्य लिखें (जैसे: जयपुर, राजस्थान)' : 'Village / City & State (e.g. Jaipur, Rajasthan)',
-        category: lang === 'hi' ? 'अपना वर्ग चुनें या लिखें' : 'Select or type category',
-        work: lang === 'hi' ? 'अपना काम चुनें या लिखें' : 'Select or type work',
+        name: lang === 'mwr' ? 'आपरो पूरो नाम लिखो' : lang === 'hi' ? 'अपना पूरा नाम लिखें' : 'Enter your full name',
+        age: lang === 'mwr' ? 'आपरी उमर लिखो (ज्यूं: 22)' : lang === 'hi' ? 'अपनी उम्र लिखें (जैसे: 22)' : 'Enter your age (e.g. 22)',
+        location: lang === 'mwr' ? 'गाँव / शहर लिखो (ज्यूं: सिरोही, राजस्थान)' : lang === 'hi' ? 'गाँव / शहर व राज्य लिखें (जैसे: जयपुर, राजस्थान)' : 'Village / City & State (e.g. Jaipur, Rajasthan)',
+        category: lang === 'mwr' ? 'आपरो वरग चुणो या लिखो' : lang === 'hi' ? 'अपना वर्ग चुनें या लिखें' : 'Select or type category',
+        work: lang === 'mwr' ? 'आपरो काम चुणो या लिखो' : lang === 'hi' ? 'अपना काम चुनें या लिखें' : 'Select or type work',
     };
 
     const rows = [
@@ -1324,8 +1526,13 @@ function ProfileScreen({ lang, persona, ocrResult, profileEdits, onSaveProfile, 
                         <span className="text-[#4A4A43]">
                             {lang === 'hi' ? 'बोलकर लिखने की भाषा:' : 'Voice Language:'}
                         </span>
-                        <div className="flex items-center gap-1">
-                            {[{ code: 'hi', label: 'हिंदी' }, { code: 'en', label: 'EN' }].map(v => (
+                        <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {[
+                                ...(lang !== 'mwr' && lang !== 'hi' && lang !== 'en' ? [{ code: lang, label: LANG_MAP[lang]?.native || lang }] : []),
+                                { code: 'mwr', label: 'मारवाड़ी' },
+                                { code: 'hi', label: 'हिंदी' },
+                                { code: 'en', label: 'EN' },
+                            ].map(v => (
                                 <button key={v.code} type="button" onClick={() => setVoiceLang(v.code)}
                                     className={`px-2 py-0.5 rounded-full border border-[#1A1A1A] transition-colors ${
                                         voiceLang === v.code ? 'bg-[#0041CA] text-white' : 'bg-white text-[#1A1A1A]'
@@ -1475,11 +1682,13 @@ function getSchemeSubcategory(scheme) {
 }
 
 function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }) {
-    const t = STRINGS[lang];
+    const t = useT(lang);
+    const schemeBaseKey = lang === 'hi' || lang === 'mwr' ? 'hi' : 'en';
     const p = PERSONAS[persona];
     const [activeCategory, setActiveCategory] = useState('education');
     const [visibleCount, setVisibleCount] = useState(10);
     const [modalScheme, setModalScheme] = useState(null);
+    const [translatedSchemes, setTranslatedSchemes] = useState({});
     const closeBtnRef = useRef(null);
 
     useEffect(() => {
@@ -1537,6 +1746,64 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
 
     const animatedTotal = useCountUp(totalAnnual, 1000);
 
+    // Live zero-key translation for scheme cards + modal docs (mwr uses high-accuracy hi->mwr; others use sourcePref)
+    useEffect(() => {
+        if (lang === 'hi' || lang === 'en') return undefined;
+        let cancelled = false;
+        const missing = visibleSchemes.filter((s) => !translatedSchemes[`${lang}:${s.id}`]);
+        const targetModal = modalScheme && !translatedSchemes[`${lang}:${modalScheme.id}`]?.docs ? modalScheme : null;
+        if (missing.length === 0 && !targetModal) return undefined;
+
+        const srcLang = LANG_MAP[lang]?.sourcePref || 'hi';
+        const useHiSource = srcLang === 'hi';
+        const textsToTranslate = [];
+        for (const s of missing) {
+            textsToTranslate.push(
+                useHiSource ? s.nameHi : s.nameEn,
+                useHiSource ? s.benefitDisplay.hi : s.benefitDisplay.en,
+                useHiSource ? s.reason.hi : s.reason.en
+            );
+        }
+        const modalDocsStart = textsToTranslate.length;
+        if (targetModal) {
+            const modalSrcDocs = useHiSource ? targetModal.docs.hi : targetModal.docs.en;
+            for (const doc of modalSrcDocs) textsToTranslate.push(doc);
+        }
+
+        translateTexts(textsToTranslate, srcLang, lang)
+            .then((out) => {
+                if (cancelled) return;
+                setTranslatedSchemes((prev) => {
+                    const next = { ...prev };
+                    missing.forEach((s, idx) => {
+                        const key = `${lang}:${s.id}`;
+                        const existing = next[key] || {};
+                        next[key] = {
+                            ...existing,
+                            name: out[idx * 3] || (useHiSource ? s.nameHi : s.nameEn),
+                            benefit: out[idx * 3 + 1] || (useHiSource ? s.benefitDisplay.hi : s.benefitDisplay.en),
+                            reason: out[idx * 3 + 2] || (useHiSource ? s.reason.hi : s.reason.en),
+                        };
+                    });
+                    if (targetModal) {
+                        const key = `${lang}:${targetModal.id}`;
+                        const existing = next[key] || {};
+                        const modalSrcDocs = useHiSource ? targetModal.docs.hi : targetModal.docs.en;
+                        next[key] = {
+                            ...existing,
+                            docs: modalSrcDocs.map((d, i) => out[modalDocsStart + i] || d),
+                        };
+                    }
+                    return next;
+                });
+            })
+            .catch(() => {
+                // Keep readable fallback on transient translation errors
+            });
+
+        return () => { cancelled = true; };
+    }, [lang, visibleSchemes, modalScheme, translatedSchemes]);
+
     return (
         <div className="step-enter min-h-[calc(100vh-64px)] px-4 py-8 pb-16 max-w-3xl mx-auto">
             {/* Hero Summary Banner */}
@@ -1582,6 +1849,10 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
                 {visibleSchemes.map((scheme) => {
                     const SchemeIcon = ICONS[scheme.iconKey] || ICONS.Clipboard;
+                    const trItem = translatedSchemes[`${lang}:${scheme.id}`];
+                    const schemeName = trItem?.name || (schemeBaseKey === 'hi' ? scheme.nameHi : scheme.nameEn);
+                    const schemeBenefit = trItem?.benefit || scheme.benefitDisplay[schemeBaseKey];
+                    const schemeReason = trItem?.reason || scheme.reason[schemeBaseKey];
                     return (
                         <div key={scheme.id} className="pr-card justify-between">
                             <div>
@@ -1591,21 +1862,21 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
                                     </div>
                                     <div className="min-w-0 flex-1">
                                         <h3 className="font-extrabold text-[#1A1A1A] text-base leading-snug">
-                                            {lang === 'hi' ? scheme.nameHi : scheme.nameEn}
+                                            {schemeName}
                                         </h3>
                                         <div className="font-serif italic text-lg text-[#0041CA] mt-0.5">
-                                            {scheme.benefitDisplay[lang]}
+                                            {schemeBenefit}
                                         </div>
                                     </div>
                                     <SpeakButton
                                         compact
                                         lang={lang}
-                                        text={`${lang === 'hi' ? scheme.nameHi : scheme.nameEn}. ${scheme.benefitDisplay[lang]}. ${scheme.reason[lang]}`}
+                                        text={`${schemeName}. ${schemeBenefit}. ${schemeReason}`}
                                     />
                                 </div>
 
                                 <p className="text-xs text-[#4A4A43] leading-relaxed mb-4 font-body">
-                                    {scheme.reason[lang]}
+                                    {schemeReason}
                                 </p>
                             </div>
 
@@ -1638,71 +1909,77 @@ function DashboardScreen({ lang, persona, ocrResult, profileEdits, onStartOver }
             </div>
 
             {/* Focused Application Modal (portaled to body so page transform never shifts fixed centering) */}
-            {modalScheme && createPortal(
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
-                    <div className="absolute inset-0 bg-[#1A1A1A]/60 backdrop-blur-sm" onClick={() => setModalScheme(null)} />
-                    <div className="relative bg-[#FFFFEB] border-2 border-[#1A1A1A] rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 sm:p-7 shadow-[7px_7px_0_#1A1A1A] modal-enter z-10" role="dialog" aria-modal="true">
-                        <button ref={closeBtnRef} onClick={() => setModalScheme(null)} aria-label="Close"
-                            className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] hover:bg-[#FFA946] flex items-center justify-center text-[#1A1A1A]">
-                            <ICONS.X size={15} />
-                        </button>
-
-                        <h3 className="font-extrabold text-lg text-[#1A1A1A] pr-8 mb-1">
-                            {lang === 'hi' ? modalScheme.nameHi : modalScheme.nameEn}
-                        </h3>
-                        <div className="flex items-center justify-between gap-2 mb-5">
-                            <div className="font-serif italic text-xl text-[#0041CA]">
-                                {modalScheme.benefitDisplay[lang]}
-                            </div>
-                            <SpeakButton
-                                lang={lang}
-                                text={
-                                    lang === 'hi'
-                                        ? `${modalScheme.nameHi}। लाभ: ${modalScheme.benefitDisplay.hi}। ${modalScheme.reason.hi}। जरूरी कागज़: ${modalScheme.docs.hi.join(', ')}`
-                                        : `${modalScheme.nameEn}. Benefit: ${modalScheme.benefitDisplay.en}. ${modalScheme.reason.en}. Documents needed: ${modalScheme.docs.en.join(', ')}`
-                                }
-                            />
-                        </div>
-
-                        <div className="bg-white border-2 border-[#1A1A1A] shadow-[3px_3px_0_#1A1A1A] rounded-2xl p-4 mb-5">
-                            <p className="font-mono text-[11px] font-bold text-[#8C8C80] uppercase mb-2.5">{t.docsNeeded}</p>
-                            <div className="space-y-2">
-                                {modalScheme.docs[lang].map((doc, i) => (
-                                    <div key={i} className="flex items-center gap-2 text-sm font-bold text-[#1A1A1A]">
-                                        <span className="w-5 h-5 rounded-full bg-[#34D399] border border-[#1A1A1A] text-[#1A1A1A] flex items-center justify-center shrink-0">
-                                            <ICONS.Check size={12} />
-                                        </span>
-                                        <span>{doc}</span>
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-
-                        <div className="space-y-2.5">
-                            <a href={modalScheme.url} target="_blank" rel="noopener noreferrer"
-                                className="btn-retro btn-blue w-full py-3.5 text-sm">
-                                <span>{t.openPortal}</span>
-                                <ICONS.ExternalLink size={15} />
-                            </a>
-
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    const name = lang === 'hi' ? modalScheme.nameHi : modalScheme.nameEn;
-                                    const intro = lang === 'hi'
-                                        ? `योजना की जानकारी — ${name}: ${modalScheme.benefitDisplay.hi}\nआवेदन पोर्टल: ${modalScheme.url}`
-                                        : `Scheme Info — ${name}: ${modalScheme.benefitDisplay.en}\nOfficial Portal: ${modalScheme.url}`;
-                                    window.open(`https://wa.me/?text=${encodeURIComponent(intro)}`, '_blank');
-                                }}
-                                className="btn-retro btn-white w-full py-3 text-sm text-[#034F46]">
-                                <ICONS.Share2 size={15} />
-                                <span>{t.shareWhatsApp}</span>
+            {modalScheme && (() => {
+                const trModal = translatedSchemes[`${lang}:${modalScheme.id}`];
+                const modalName = trModal?.name || (schemeBaseKey === 'hi' ? modalScheme.nameHi : modalScheme.nameEn);
+                const modalBenefit = trModal?.benefit || modalScheme.benefitDisplay[schemeBaseKey];
+                const modalReason = trModal?.reason || modalScheme.reason[schemeBaseKey];
+                const modalDocs = trModal?.docs || modalScheme.docs[schemeBaseKey];
+                return createPortal(
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="presentation">
+                        <div className="absolute inset-0 bg-[#1A1A1A]/60 backdrop-blur-sm" onClick={() => setModalScheme(null)} />
+                        <div className="relative bg-[#FFFFEB] border-2 border-[#1A1A1A] rounded-3xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 sm:p-7 shadow-[7px_7px_0_#1A1A1A] modal-enter z-10" role="dialog" aria-modal="true">
+                            <button ref={closeBtnRef} onClick={() => setModalScheme(null)} aria-label="Close"
+                                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white border-2 border-[#1A1A1A] shadow-[2px_2px_0_#1A1A1A] hover:bg-[#FFA946] flex items-center justify-center text-[#1A1A1A]">
+                                <ICONS.X size={15} />
                             </button>
+
+                            <h3 className="font-extrabold text-lg text-[#1A1A1A] pr-8 mb-1">
+                                {modalName}
+                            </h3>
+                            <div className="flex items-center justify-between gap-2 mb-5">
+                                <div className="font-serif italic text-xl text-[#0041CA]">
+                                    {modalBenefit}
+                                </div>
+                                <SpeakButton
+                                    lang={lang}
+                                    text={
+                                        schemeBaseKey === 'hi'
+                                            ? `${modalName}। लाभ: ${modalBenefit}। ${modalReason}। जरूरी कागज़: ${modalDocs.join(', ')}`
+                                            : `${modalName}. ${modalBenefit}. ${modalReason}. Documents needed: ${modalDocs.join(', ')}`
+                                    }
+                                />
+                            </div>
+
+                            <div className="bg-white border-2 border-[#1A1A1A] shadow-[3px_3px_0_#1A1A1A] rounded-2xl p-4 mb-5">
+                                <p className="font-mono text-[11px] font-bold text-[#8C8C80] uppercase mb-2.5">{t.docsNeeded}</p>
+                                <div className="space-y-2">
+                                    {modalDocs.map((doc, i) => (
+                                        <div key={i} className="flex items-center gap-2 text-sm font-bold text-[#1A1A1A]">
+                                            <span className="w-5 h-5 rounded-full bg-[#34D399] border border-[#1A1A1A] text-[#1A1A1A] flex items-center justify-center shrink-0">
+                                                <ICONS.Check size={12} />
+                                            </span>
+                                            <span>{doc}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="space-y-2.5">
+                                <a href={modalScheme.url} target="_blank" rel="noopener noreferrer"
+                                    className="btn-retro btn-blue w-full py-3.5 text-sm">
+                                    <span>{t.openPortal}</span>
+                                    <ICONS.ExternalLink size={15} />
+                                </a>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const intro = schemeBaseKey === 'hi'
+                                            ? `योजना की जानकारी — ${modalName}: ${modalBenefit}\nआवेदन पोर्टल: ${modalScheme.url}`
+                                            : `Scheme Info — ${modalName}: ${modalBenefit}\nOfficial Portal: ${modalScheme.url}`;
+                                        window.open(`https://wa.me/?text=${encodeURIComponent(intro)}`, '_blank');
+                                    }}
+                                    className="btn-retro btn-white w-full py-3 text-sm text-[#034F46]">
+                                    <ICONS.Share2 size={15} />
+                                    <span>{t.shareWhatsApp}</span>
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                </div>,
-                document.body
-            )}
+                    </div>,
+                    document.body
+                );
+            })()}
         </div>
     );
 }
@@ -1715,24 +1992,65 @@ function App() {
     const [lang, setLang] = useState(() => {
         try {
             const saved = localStorage.getItem('yojanasetu_lang');
-            return saved === 'en' || saved === 'hi' ? saved : 'hi';
+            return saved && LANG_MAP[saved] ? saved : 'hi';
         } catch {
             return 'hi';
         }
     });
-    const [persona, setPersona] = useState('farmer');
+    const [persona] = useState('farmer');
     const [entryMode, setEntryMode] = useState('scan'); // scan | manual
     const [ocrResult, setOcrResult] = useState(null);
     const [profileEdits, setProfileEdits] = useState(null);
+    const [langModalOpen, setLangModalOpen] = useState(false);
+    const [translatedUiMap, setTranslatedUiMap] = useState({});
+    const [translatingUi, setTranslatingUi] = useState(false);
 
     useEffect(() => {
-        document.documentElement.lang = lang;
+        document.documentElement.lang = lang === 'mwr' ? 'hi' : lang;
         try {
             localStorage.setItem('yojanasetu_lang', lang);
         } catch (e) {
             void e;
         }
     }, [lang]);
+
+    // Zero-key automatic UI translation for regional languages (Marwari, Hindi, and English are already 100% native!)
+    useEffect(() => {
+        if (lang === 'mwr' || lang === 'hi' || lang === 'en' || translatedUiMap[lang]) {
+            return undefined;
+        }
+        let cancelled = false;
+        setTranslatingUi(true);
+        const srcLang = LANG_MAP[lang]?.sourcePref || 'en';
+        const srcDict = STRINGS[srcLang] || STRINGS.en;
+        const keys = Object.keys(srcDict);
+        const values = keys.map(k => srcDict[k]);
+
+        translateTexts(values, srcLang, lang)
+            .then((translatedArr) => {
+                if (cancelled) return;
+                const mapped = {};
+                keys.forEach((k, i) => {
+                    mapped[k] = translatedArr[i] || srcDict[k];
+                });
+                setTranslatedUiMap(prev => ({ ...prev, [lang]: mapped }));
+            })
+            .catch(() => {
+                // Keep clean baseline if offline
+            })
+            .finally(() => {
+                if (!cancelled) setTranslatingUi(false);
+            });
+
+        return () => { cancelled = true; };
+    }, [lang, translatedUiMap]);
+
+    const activeStrings = useMemo(() => {
+        if (lang === 'mwr') return STRINGS.mwr;
+        if (lang === 'hi') return STRINGS.hi;
+        if (lang === 'en') return STRINGS.en;
+        return translatedUiMap[lang] || STRINGS.en;
+    }, [lang, translatedUiMap]);
 
     const stepMap = {
         landing: 0,
@@ -1753,64 +2071,80 @@ function App() {
     }, [screen, entryMode]);
 
     return (
-        <div className="min-h-screen bg-[#FFFFEB] text-[#1A1A1A]">
-            <Header
-                lang={lang}
-                setLang={setLang}
-                stepNumber={stepMap[screen]}
-                onBack={handleBack}
-                onHome={() => setScreen('landing')}
-            />
+        <StringsContext.Provider value={activeStrings}>
+            <div className="min-h-screen bg-[#FFFFEB] text-[#1A1A1A]">
+                <Header
+                    lang={lang}
+                    setLang={setLang}
+                    stepNumber={stepMap[screen]}
+                    onBack={handleBack}
+                    onHome={() => setScreen('landing')}
+                    onOpenLanguages={() => setLangModalOpen(true)}
+                />
 
-            <main>
-                {screen === 'landing' && (
-                    <LandingScreen
-                        lang={lang}
-                        onScan={() => { setEntryMode('scan'); setOcrResult(null); setProfileEdits(null); setScreen('scan'); }}
-                        onVoice={() => { setEntryMode('manual'); setOcrResult(null); setProfileEdits(null); setScreen('voice'); }}
-                    />
+                {translatingUi && (
+                    <div className="bg-[#F0D7FF] border-b border-[#1A1A1A] px-4 py-1 text-center text-[11px] font-bold">
+                        Translating to {LANG_MAP[lang]?.native}...
+                    </div>
                 )}
-                {screen === 'scan' && (
-                    <ScanScreen
-                        lang={lang}
-                        onDone={(parsed) => {
-                            setOcrResult(parsed || null);
-                            setProfileEdits(null);
-                            setScreen('profile');
-                        }}
-                    />
-                )}
-                {screen === 'voice' && (
-                    <ManualEntryScreen
-                        lang={lang}
-                        onDone={(manualProfile, docKeywords) => {
-                            setOcrResult({ rawText: docKeywords || '', hasReadableText: true, profile: manualProfile, schemeIds: [] });
-                            setProfileEdits(manualProfile);
-                            setScreen('dashboard');
-                        }}
-                    />
-                )}
-                {screen === 'profile' && (
-                    <ProfileScreen
-                        lang={lang}
-                        persona={persona}
-                        ocrResult={ocrResult}
-                        profileEdits={profileEdits}
-                        onSaveProfile={setProfileEdits}
-                        onUnlock={() => setScreen('dashboard')}
-                    />
-                )}
-                {screen === 'dashboard' && (
-                    <DashboardScreen
-                        lang={lang}
-                        persona={persona}
-                        ocrResult={ocrResult}
-                        profileEdits={profileEdits}
-                        onStartOver={() => { setOcrResult(null); setProfileEdits(null); setScreen('landing'); }}
-                    />
-                )}
-            </main>
-        </div>
+
+                <main>
+                    {screen === 'landing' && (
+                        <LandingScreen
+                            lang={lang}
+                            onScan={() => { setEntryMode('scan'); setOcrResult(null); setProfileEdits(null); setScreen('scan'); }}
+                            onVoice={() => { setEntryMode('manual'); setOcrResult(null); setProfileEdits(null); setScreen('voice'); }}
+                        />
+                    )}
+                    {screen === 'scan' && (
+                        <ScanScreen
+                            lang={lang}
+                            onDone={(parsed) => {
+                                setOcrResult(parsed || null);
+                                setProfileEdits(null);
+                                setScreen('profile');
+                            }}
+                        />
+                    )}
+                    {screen === 'voice' && (
+                        <ManualEntryScreen
+                            lang={lang}
+                            onDone={(manualProfile, docKeywords) => {
+                                setOcrResult({ rawText: docKeywords || '', hasReadableText: true, profile: manualProfile, schemeIds: [] });
+                                setProfileEdits(manualProfile);
+                                setScreen('dashboard');
+                            }}
+                        />
+                    )}
+                    {screen === 'profile' && (
+                        <ProfileScreen
+                            lang={lang}
+                            persona={persona}
+                            ocrResult={ocrResult}
+                            profileEdits={profileEdits}
+                            onSaveProfile={setProfileEdits}
+                            onUnlock={() => setScreen('dashboard')}
+                        />
+                    )}
+                    {screen === 'dashboard' && (
+                        <DashboardScreen
+                            lang={lang}
+                            persona={persona}
+                            ocrResult={ocrResult}
+                            profileEdits={profileEdits}
+                            onStartOver={() => { setOcrResult(null); setProfileEdits(null); setScreen('landing'); }}
+                        />
+                    )}
+                </main>
+
+                <LanguageModal
+                    open={langModalOpen}
+                    onClose={() => setLangModalOpen(false)}
+                    lang={lang}
+                    setLang={setLang}
+                />
+            </div>
+        </StringsContext.Provider>
     );
 }
 
